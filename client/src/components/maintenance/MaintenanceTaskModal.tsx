@@ -31,7 +31,8 @@ interface MaintenanceTaskModalProps {
 const CATEGORIES = Object.keys(MAINTENANCE_CATEGORY_LABELS) as MaintenanceCategory[];
 
 export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTaskModalProps) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [title, setTitle] = useState(task?.title ?? '');
   const [description, setDescription] = useState(task?.description ?? '');
   const [category, setCategory] = useState<MaintenanceCategory>(task?.category ?? 'general');
@@ -184,10 +185,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
 
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-title-input`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Title *
           </label>
           <input
+            id={`${baseId}-title-input`}
             type="text"
             required
             maxLength={200}
@@ -200,10 +202,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-category`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Category
             </label>
             <select
+              id={`${baseId}-category`}
               value={category}
               onChange={(e) => setCategory(e.target.value as MaintenanceCategory)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -216,10 +219,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-priority`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Priority
             </label>
             <select
+              id={`${baseId}-priority`}
               value={priority}
               onChange={(e) => setPriority(e.target.value as TaskPriority)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -230,10 +234,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-status`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Status
             </label>
             <select
+              id={`${baseId}-status`}
               value={status}
               onChange={(e) => setStatus(e.target.value as MaintenanceStatus)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -248,10 +253,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60 space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor={`${baseId}-schedule-type`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                 Schedule Type
               </label>
               <select
+                id={`${baseId}-schedule-type`}
                 value={scheduleType}
                 onChange={(e) => setScheduleType(e.target.value as ScheduleType)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-900"
@@ -262,10 +268,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
               </select>
             </div>
             <div>
-              <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor={`${baseId}-next-due`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                 Next Due Date
               </label>
               <input
+                id={`${baseId}-next-due`}
                 type="date"
                 value={nextDueDate}
                 onChange={(e) => setNextDueDate(e.target.value)}
@@ -274,10 +281,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
             </div>
             {scheduleType !== 'one_time' && (
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-anchor`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Recurrence Anchor
                 </label>
                 <select
+                  id={`${baseId}-anchor`}
                   value={anchorMode}
                   onChange={(e) => setAnchorMode(e.target.value as AnchorMode)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-900"
@@ -292,10 +300,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
           {scheduleType !== 'one_time' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-interval`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Every
                 </label>
                 <input
+                  id={`${baseId}-interval`}
                   type="number"
                   min={1}
                   max={3650}
@@ -305,10 +314,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-unit`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Unit
                 </label>
                 <select
+                  id={`${baseId}-unit`}
                   value={intervalUnit}
                   onChange={(e) => setIntervalUnit(e.target.value as IntervalUnit)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-900"
@@ -325,10 +335,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-est-mins`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Estimated Time (minutes)
             </label>
             <input
+              id={`${baseId}-est-mins`}
               type="number"
               min={0}
               value={estimatedMinutes}
@@ -338,10 +349,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-est-cost`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Estimated Cost (USD)
             </label>
             <input
+              id={`${baseId}-est-cost`}
               type="text"
               inputMode="decimal"
               value={estimatedCost}
@@ -353,10 +365,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-description`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Description / Steps
           </label>
           <textarea
+            id={`${baseId}-description`}
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -366,10 +379,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-consumables`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Consumables / Supplies Needed
           </label>
           <input
+            id={`${baseId}-consumables`}
             type="text"
             value={consumablesNotes}
             onChange={(e) => setConsumablesNotes(e.target.value)}
@@ -380,10 +394,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-floor`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Floor (optional)
             </label>
             <select
+              id={`${baseId}-floor`}
               value={floorId}
               onChange={(e) => {
                 setFloorId(e.target.value);
@@ -401,10 +416,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-panel`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Electrical Panel (optional)
             </label>
             <select
+              id={`${baseId}-panel`}
               value={panelId}
               onChange={(e) => setPanelId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -418,10 +434,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-asset`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Asset / Appliance (optional)
             </label>
             <select
+              id={`${baseId}-asset`}
               value={assetId}
               onChange={(e) => setAssetId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -437,10 +454,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
           {floorId && (
             <>
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-room`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Linked Room (optional)
                 </label>
                 <select
+                  id={`${baseId}-room`}
                   value={roomId}
                   onChange={(e) => {
                     const nextRoomId = e.target.value;
@@ -464,10 +482,11 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-fixture`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Linked Fixture (optional)
                 </label>
                 <select
+                  id={`${baseId}-fixture`}
                   value={fixtureId}
                   onChange={(e) => setFixtureId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"

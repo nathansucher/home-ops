@@ -58,8 +58,8 @@ export function App() {
 
   if (error) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 px-4 text-slate-100">
-        <p className="mb-4 text-sm text-red-400">{error}</p>
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 px-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+        <p className="mb-4 text-sm text-red-600 dark:text-red-400">{error}</p>
         <button
           type="button"
           onClick={refreshStatus}
@@ -73,7 +73,7 @@ export function App() {
 
   if (!status) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-sm text-slate-400">
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-400">
         Loading Home Ops...
       </div>
     );

@@ -35,7 +35,8 @@ export function ProjectEditorModal({
   onSaved,
   onClose,
 }: ProjectEditorModalProps) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [title, setTitle] = useState(project?.title ?? '');
   const [description, setDescription] = useState(project?.description ?? '');
   const [category, setCategory] = useState<ProjectCategory>(project?.category ?? 'remodel');
@@ -156,10 +157,11 @@ export function ProjectEditorModal({
 
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-title-input`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Title *
           </label>
           <input
+            id={`${baseId}-title-input`}
             type="text"
             required
             maxLength={200}
@@ -172,10 +174,11 @@ export function ProjectEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-category`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Category
             </label>
             <select
+              id={`${baseId}-category`}
               value={category}
               onChange={(e) => setCategory(e.target.value as ProjectCategory)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -188,10 +191,11 @@ export function ProjectEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-status`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Status
             </label>
             <select
+              id={`${baseId}-status`}
               value={status}
               onChange={(e) => setStatus(e.target.value as ProjectStatus)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -204,10 +208,11 @@ export function ProjectEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-priority`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Priority
             </label>
             <select
+              id={`${baseId}-priority`}
               value={priority}
               onChange={(e) => setPriority(e.target.value as ProjectPriority)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -221,10 +226,11 @@ export function ProjectEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-budget`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Budget (USD)
             </label>
             <input
+              id={`${baseId}-budget`}
               type="text"
               inputMode="decimal"
               value={budget}
@@ -234,10 +240,11 @@ export function ProjectEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-start-date`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Target Start
             </label>
             <input
+              id={`${baseId}-start-date`}
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
@@ -245,10 +252,11 @@ export function ProjectEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-end-date`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Target End
             </label>
             <input
+              id={`${baseId}-end-date`}
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
@@ -258,10 +266,11 @@ export function ProjectEditorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-description`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Description / Scope
           </label>
           <textarea
+            id={`${baseId}-description`}
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -272,10 +281,11 @@ export function ProjectEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-contractor-name`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Contractor / Vendor Name
             </label>
             <input
+              id={`${baseId}-contractor-name`}
               type="text"
               value={contractorName}
               onChange={(e) => setContractorName(e.target.value)}
@@ -284,10 +294,11 @@ export function ProjectEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-contractor-contact`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Contractor Contact
             </label>
             <input
+              id={`${baseId}-contractor-contact`}
               type="text"
               value={contractorContact}
               onChange={(e) => setContractorContact(e.target.value)}
@@ -296,10 +307,11 @@ export function ProjectEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-permit-status`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Permit Status
             </label>
             <select
+              id={`${baseId}-permit-status`}
               value={permitStatus}
               onChange={(e) => setPermitStatus(e.target.value as PermitStatus)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -312,10 +324,11 @@ export function ProjectEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-permit-number`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Permit Number
             </label>
             <input
+              id={`${baseId}-permit-number`}
               type="text"
               value={permitNumber}
               onChange={(e) => setPermitNumber(e.target.value)}
@@ -327,10 +340,11 @@ export function ProjectEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-floor`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Floor
             </label>
             <select
+              id={`${baseId}-floor`}
               value={floorId}
               onChange={(e) => {
                 setFloorId(e.target.value);
@@ -347,10 +361,11 @@ export function ProjectEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-room`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Room
             </label>
             <select
+              id={`${baseId}-room`}
               value={roomId}
               disabled={!floorId}
               onChange={(e) => setRoomId(e.target.value)}
@@ -365,10 +380,11 @@ export function ProjectEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-upgrade`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Panel Upgrade
             </label>
             <select
+              id={`${baseId}-upgrade`}
               value={panelUpgradeId}
               onChange={(e) => setPanelUpgradeId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -384,10 +400,11 @@ export function ProjectEditorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-notes`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Notes
           </label>
           <textarea
+            id={`${baseId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

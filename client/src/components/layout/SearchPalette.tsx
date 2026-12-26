@@ -35,9 +35,9 @@ interface SearchPaletteProps {
   onSelectProject: (projectId: string) => void;
   onSelectAsset: (assetId: string) => void;
   onSelectRoomSpec: (roomId: string) => void;
-  onSelectDocuments: () => void;
-  onSelectVendors: () => void;
-  onSelectConsumables: () => void;
+  onSelectDocuments: (documentId: string) => void;
+  onSelectVendors: (vendorId: string) => void;
+  onSelectConsumables: (consumableId: string) => void;
   onClose: () => void;
 }
 
@@ -148,16 +148,16 @@ export function SearchPalette({
         onSelectRoomSpec(item.hit.room_id);
         break;
       case 'document':
-        onSelectDocuments();
+        onSelectDocuments(item.hit.id);
         break;
       case 'vendor':
-        onSelectVendors();
+        onSelectVendors(item.hit.id);
         break;
       case 'system_pin':
         onSelectSystemPin(item.hit.floor_id, item.hit.id);
         break;
       case 'consumable':
-        onSelectConsumables();
+        onSelectConsumables(item.hit.id);
         break;
       case 'breaker':
         onSelectPanel(item.hit.panel_id, item.hit.id, null);

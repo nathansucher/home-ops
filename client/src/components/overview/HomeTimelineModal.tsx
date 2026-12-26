@@ -69,9 +69,9 @@ export function HomeTimelineModal({ onNavigate, onClose }: HomeTimelineModalProp
       return <p className="py-8 text-center text-xs text-slate-500">No history events match.</p>;
     }
     return (
-      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+      <div className={printable ? 'divide-y divide-slate-200' : 'divide-y divide-slate-200 dark:divide-slate-800'}>
         {events.map((ev) => (
-          <div key={ev.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
+          <div key={ev.id} className="flex break-inside-avoid items-start justify-between gap-3 py-2.5 text-xs">
             <div className="flex min-w-0 items-start gap-3">
               <span className="w-20 shrink-0 font-mono text-[11px] text-slate-500">
                 {ev.date || '—'}
@@ -91,7 +91,7 @@ export function HomeTimelineModal({ onNavigate, onClose }: HomeTimelineModalProp
                     {ev.title}
                   </button>
                 )}
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className={printable ? 'text-[11px] text-slate-600' : 'text-[11px] text-slate-500 dark:text-slate-400'}>
                   {ev.subtitle}
                 </div>
               </div>
@@ -193,8 +193,8 @@ export function HomeTimelineModal({ onNavigate, onClose }: HomeTimelineModalProp
         !error &&
         createPortal(
           <div className="print-only bg-white p-6 text-black">
-            <h3 className="mb-1 text-lg font-bold">Home Ops — History Timeline</h3>
-            <p className="mb-4 text-xs text-slate-600">
+            <h3 className="mb-1 break-after-avoid text-lg font-bold">Home Ops — History Timeline</h3>
+            <p className="mb-4 break-after-avoid text-xs text-slate-600">
               {yearFilter ? `Year: ${yearFilter} · ` : ''}
               {typeFilter ? `Category: ${typeFilter} · ` : ''}
               {events.length} events

@@ -39,7 +39,7 @@ export function EmergencySheetModal({ onClose }: EmergencySheetModalProps) {
         </div>
 
         <section>
-          <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-600">
+          <h4 className="mb-2 flex break-after-avoid items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-600">
             <AlertTriangle className="h-3.5 w-3.5" />
             Emergency Shutoffs ({data.shutoff_pins.length})
           </h4>
@@ -53,7 +53,7 @@ export function EmergencySheetModal({ onClose }: EmergencySheetModalProps) {
               {data.shutoff_pins.map((pin) => (
                 <div
                   key={pin.id}
-                  className="flex gap-3 rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900"
+                  className="flex break-inside-avoid gap-3 rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900"
                 >
                   {pin.photo_path && (
                     <img
@@ -81,7 +81,7 @@ export function EmergencySheetModal({ onClose }: EmergencySheetModalProps) {
         </section>
 
         <section>
-          <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700">
+          <h4 className="mb-2 flex break-after-avoid items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700">
             <Zap className="h-3.5 w-3.5" />
             Main Electrical Service ({data.main_panels.length})
           </h4>
@@ -92,7 +92,7 @@ export function EmergencySheetModal({ onClose }: EmergencySheetModalProps) {
               {data.main_panels.map((p) => (
                 <div
                   key={p.id}
-                  className="flex gap-3 rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900"
+                  className="flex break-inside-avoid gap-3 rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900"
                 >
                   {p.photo_path && (
                     <img
@@ -118,7 +118,7 @@ export function EmergencySheetModal({ onClose }: EmergencySheetModalProps) {
         </section>
 
         <section>
-          <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
+          <h4 className="mb-2 flex break-after-avoid items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
             <Phone className="h-3.5 w-3.5" />
             Emergency Trade Contacts ({data.emergency_vendors.length})
           </h4>
@@ -131,7 +131,7 @@ export function EmergencySheetModal({ onClose }: EmergencySheetModalProps) {
               {data.emergency_vendors.map((v) => (
                 <div
                   key={v.id}
-                  className="rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900"
+                  className="break-inside-avoid rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900"
                 >
                   <div className="font-bold">{v.name}</div>
                   <div className="text-[11px] text-slate-600">
