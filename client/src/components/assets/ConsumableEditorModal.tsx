@@ -34,7 +34,8 @@ export function ConsumableEditorModal({
   onDeleted,
   onClose,
 }: ConsumableEditorModalProps) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [name, setName] = useState(item?.name ?? '');
   const [category, setCategory] = useState<ConsumableCategory>(item?.category ?? 'hvac_filter');
   const [partSpec, setPartSpec] = useState(item?.part_spec ?? '');
@@ -167,10 +168,11 @@ export function ConsumableEditorModal({
       <form onSubmit={handleSubmit} className="space-y-3 text-xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-name`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Name *
             </label>
             <input
+              id={`${baseId}-name`}
               type="text"
               required
               value={name}
@@ -180,10 +182,11 @@ export function ConsumableEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-category`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Category
             </label>
             <select
+              id={`${baseId}-category`}
               value={category}
               onChange={(e) => setCategory(e.target.value as ConsumableCategory)}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -199,10 +202,11 @@ export function ConsumableEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-spec`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Size / Part Spec
             </label>
             <input
+              id={`${baseId}-spec`}
               type="text"
               value={partSpec}
               onChange={(e) => setPartSpec(e.target.value)}
@@ -211,10 +215,11 @@ export function ConsumableEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-brand`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Brand
             </label>
             <input
+              id={`${baseId}-brand`}
               type="text"
               value={brand}
               onChange={(e) => setBrand(e.target.value)}
@@ -225,10 +230,11 @@ export function ConsumableEditorModal({
 
         <div className="grid grid-cols-3 gap-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-qty`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               On Hand
             </label>
             <input
+              id={`${baseId}-qty`}
               type="number"
               min={0}
               value={quantity}
@@ -237,10 +243,11 @@ export function ConsumableEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-threshold`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Reorder At
             </label>
             <input
+              id={`${baseId}-threshold`}
               type="number"
               min={0}
               value={threshold}
@@ -249,10 +256,11 @@ export function ConsumableEditorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-cost`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Unit Cost ($)
             </label>
             <input
+              id={`${baseId}-cost`}
               type="number"
               min={0}
               step="0.01"
@@ -265,10 +273,11 @@ export function ConsumableEditorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+          <label htmlFor={`${baseId}-url`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
             Purchase URL
           </label>
           <input
+            id={`${baseId}-url`}
             type="url"
             value={purchaseUrl}
             onChange={(e) => setPurchaseUrl(e.target.value)}
@@ -279,10 +288,11 @@ export function ConsumableEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-asset`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Linked Asset
             </label>
             <select
+              id={`${baseId}-asset`}
               value={assetId}
               onChange={(e) => setAssetId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -296,10 +306,11 @@ export function ConsumableEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-task`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Maintenance Task
             </label>
             <select
+              id={`${baseId}-task`}
               value={taskId}
               onChange={(e) => setTaskId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -313,10 +324,11 @@ export function ConsumableEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+            <label htmlFor={`${baseId}-room`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
               Storage Room
             </label>
             <select
+              id={`${baseId}-room`}
               value={roomId}
               onChange={(e) => setRoomId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -332,10 +344,11 @@ export function ConsumableEditorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
+          <label htmlFor={`${baseId}-notes`} className="mb-1 block font-medium text-slate-600 dark:text-slate-300">
             Notes
           </label>
           <textarea
+            id={`${baseId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

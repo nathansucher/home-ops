@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   ExternalLink,
@@ -36,7 +36,19 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function DocumentsView({ readOnly = false }: { readOnly?: boolean }) {
+interface DocumentsViewProps {
+  readOnly?: boolean;
+  initialDocumentId?: string | null;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
+}
+
+export function DocumentsView({
+  readOnly = false,
+  initialDocumentId = null,
+  jumpNonce = null,
+  onJumpConsumed,
+}: DocumentsViewProps) {
   const [docs, setDocs] = useState<HomeDocument[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -47,6 +59,9 @@ export function DocumentsView({ readOnly = false }: { readOnly?: boolean }) {
 
   const [typeFilter, setTypeFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const pendingScrollIdRef = useRef<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [docType, setDocType] = useState<DocumentType>('manual');
@@ -101,6 +116,34 @@ export function DocumentsView({ readOnly = false }: { readOnly?: boolean }) {
     });
   }, [docs, typeFilter, searchQuery]);
 
+  useEffect(() => {
+    if (initialDocumentId && jumpNonce != null) {
+      const filtersAlreadyClear = typeFilter === '' && searchQuery === '';
+      setTypeFilter('');
+      setSearchQuery('');
+      setHighlightedId(initialDocumentId);
+      const existingEl = itemRefs.current.get(initialDocumentId);
+      if (filtersAlreadyClear && !loading && existingEl) {
+        existingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pendingScrollIdRef.current = null;
+      } else {
+        pendingScrollIdRef.current = initialDocumentId;
+      }
+      onJumpConsumed?.(jumpNonce);
+    }
+  }, [initialDocumentId, jumpNonce, onJumpConsumed, typeFilter, searchQuery, loading]);
+
+  useEffect(() => {
+    if (loading || !pendingScrollIdRef.current) return;
+    const el = itemRefs.current.get(pendingScrollIdRef.current);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pendingScrollIdRef.current = null;
+    } else if (typeFilter === '' && searchQuery === '') {
+      pendingScrollIdRef.current = null;
+    }
+  }, [loading, filtered, typeFilter, searchQuery]);
+
   async function handleUpload(e: FormEvent) {
     e.preventDefault();
     if (!file) {
@@ -134,6 +177,10 @@ export function DocumentsView({ readOnly = false }: { readOnly?: boolean }) {
     try {
       await deleteDocument(doc.id);
       setDocs((prev) => prev.filter((d) => d.id !== doc.id));
+      setHighlightedId((prev) => (prev === doc.id ? null : prev));
+      if (pendingScrollIdRef.current === doc.id) {
+        pendingScrollIdRef.current = null;
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete document.');
     }
@@ -291,7 +338,15 @@ export function DocumentsView({ readOnly = false }: { readOnly?: boolean }) {
           {filtered.map((d) => (
             <div
               key={d.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+              ref={(el) => {
+                if (el) itemRefs.current.set(d.id, el);
+                else itemRefs.current.delete(d.id);
+              }}
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-3.5 text-xs dark:bg-slate-900 ${
+                highlightedId === d.id
+                  ? 'border-amber-500 ring-2 ring-amber-500/40'
+                  : 'border-slate-200 dark:border-slate-800'
+              }`}
             >
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <FileText className="h-5 w-5 shrink-0 text-amber-500" />

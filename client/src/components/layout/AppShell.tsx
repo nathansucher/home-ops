@@ -20,6 +20,7 @@ import {
   Settings,
   Sun,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { AssetsView } from '../assets/AssetsView';
@@ -40,6 +41,7 @@ import { UpgradePlanner } from '../upgrades/UpgradePlanner';
 import { SearchPalette } from './SearchPalette';
 
 import { logout } from '../../api/auth';
+import { ApiError } from '../../api/client';
 import { getSystemPin } from '../../api/systemPins';
 import { getInitialDarkMode, saveTheme } from '../../utils/theme';
 
@@ -92,6 +94,19 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
     roomId: string | null;
     nonce: number;
   } | null>(null);
+  const [documentJump, setDocumentJump] = useState<{
+    documentId: string;
+    nonce: number;
+  } | null>(null);
+  const [vendorJump, setVendorJump] = useState<{
+    vendorId: string;
+    nonce: number;
+  } | null>(null);
+  const [consumableJump, setConsumableJump] = useState<{
+    consumableId: string;
+    nonce: number;
+  } | null>(null);
+  const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const handlePanelJumpConsumed = useCallback((nonce: number) => {
@@ -114,8 +129,21 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
     setAssetJump((prev) => (prev && prev.nonce === nonce ? null : prev));
   }, []);
 
+  const handleDocumentJumpConsumed = useCallback((nonce: number) => {
+    setDocumentJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
+  const handleVendorJumpConsumed = useCallback((nonce: number) => {
+    setVendorJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
+  const handleConsumableJumpConsumed = useCallback((nonce: number) => {
+    setConsumableJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
   function handleSelectSection(section: SectionKey) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     if (section !== activeSection) {
       setPanelJump(null);
       setFloorJump(null);
@@ -123,21 +151,29 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
       setProjectJump(null);
       setAssetJump(null);
       setSpecRoomJump(null);
+      setDocumentJump(null);
+      setVendorJump(null);
+      setConsumableJump(null);
     }
     setActiveSection(section);
   }
 
   function handleSelectAssetTab(tab: AssetTabKey) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     if (tab !== assetTab) {
       setAssetJump(null);
       setSpecRoomJump(null);
+      setDocumentJump(null);
+      setVendorJump(null);
+      setConsumableJump(null);
     }
     setAssetTab(tab);
   }
 
   function handleSelectElectricalTab(tab: ElectricalTabKey) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     if (tab !== electricalTab) {
       setPanelJump(null);
       setFloorJump(null);
@@ -151,6 +187,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
     accessoryId: string | null = null
   ) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     setPanelJump({
       panelId,
       breakerId,
@@ -168,6 +205,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
     systemPinId: string | null = null
   ) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     setFloorJump({
       floorId,
       fixtureId,
@@ -181,6 +219,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
 
   function openMaintenance(taskId: string | null = null) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     if (taskId) {
       setMaintenanceJump({ taskId, nonce: ++jumpSeqRef.current });
     }
@@ -189,6 +228,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
 
   function openProject(projectId: string | null = null) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     if (projectId) {
       setProjectJump({ projectId, nonce: ++jumpSeqRef.current });
     }
@@ -197,6 +237,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
 
   function openAsset(assetId: string | null = null) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     if (assetId) {
       setAssetJump({ assetId, nonce: ++jumpSeqRef.current });
     }
@@ -206,9 +247,53 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
 
   function openRoomSpecs(roomId: string | null = null) {
     hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
     setSpecRoomJump({ roomId, nonce: ++jumpSeqRef.current });
     setActiveSection('assets');
     setAssetTab('specs');
+  }
+
+  function openDocuments(documentId: string | null = null) {
+    hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
+    if (documentId) {
+      setDocumentJump({ documentId, nonce: ++jumpSeqRef.current });
+    } else {
+      setDocumentJump(null);
+    }
+    setActiveSection('assets');
+    setAssetTab('documents');
+  }
+
+  function openVendors(vendorId: string | null = null) {
+    hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
+    if (vendorId) {
+      setVendorJump({ vendorId, nonce: ++jumpSeqRef.current });
+    } else {
+      setVendorJump(null);
+    }
+    setActiveSection('assets');
+    setAssetTab('vendors');
+  }
+
+  function openConsumables(consumableId: string | null = null) {
+    hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
+    if (consumableId) {
+      setConsumableJump({ consumableId, nonce: ++jumpSeqRef.current });
+    } else {
+      setConsumableJump(null);
+    }
+    setActiveSection('assets');
+    setAssetTab('consumables');
+  }
+
+  function openElectrical(tab: ElectricalTabKey = 'panels') {
+    hashPinSeqRef.current += 1;
+    setDeepLinkError(null);
+    setActiveSection('electrical');
+    setElectricalTab(tab);
   }
 
   const [darkMode, setDarkMode] = useState<boolean>(() => getInitialDarkMode());
@@ -230,6 +315,8 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
   useEffect(() => {
     let cancelled = false;
     function handleHash() {
+      hashPinSeqRef.current += 1;
+      setDeepLinkError(null);
       const raw = window.location.hash.replace(/^#/, '');
       if (!raw) return;
       const eq = raw.indexOf('=');
@@ -255,7 +342,17 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
               openFloor(pin.floor_id, null, null, pin.id);
             }
           })
-          .catch(() => {});
+          .catch((err) => {
+            if (!cancelled && seq === hashPinSeqRef.current) {
+              if (err instanceof ApiError && err.status === 404) {
+                setDeepLinkError(`Linked system pin "${id}" was not found.`);
+              } else if (err instanceof ApiError) {
+                setDeepLinkError(err.message);
+              } else {
+                setDeepLinkError(`Could not open linked system pin "${id}".`);
+              }
+            }
+          });
       }
     }
     handleHash();
@@ -485,6 +582,22 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
       </header>
 
       <main className={`mx-auto px-4 py-6 ${isWideTrace ? 'max-w-[1680px]' : 'max-w-7xl'}`}>
+        {deepLinkError && (
+          <div
+            role="alert"
+            className="no-print mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-700 dark:text-red-300"
+          >
+            <span>{deepLinkError}</span>
+            <button
+              type="button"
+              onClick={() => setDeepLinkError(null)}
+              aria-label="Dismiss message"
+              className="rounded p-0.5 hover:bg-red-500/15"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {isViewer && (
           <div className="no-print mb-4 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-800 dark:text-sky-200">
             Signed in as a read-only viewer. Editing and admin actions are restricted.
@@ -497,19 +610,10 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
             onOpenMaintenance={openMaintenance}
             onOpenProject={openProject}
             onOpenAsset={openAsset}
-            onOpenDocuments={() => {
-              setActiveSection('assets');
-              setAssetTab('documents');
-            }}
-            onOpenConsumables={() => {
-              setActiveSection('assets');
-              setAssetTab('consumables');
-            }}
+            onOpenDocuments={() => openDocuments()}
+            onOpenConsumables={() => openConsumables()}
             onOpenPanel={(panelId, accessoryId = null) => openPanel(panelId, null, accessoryId)}
-            onOpenElectrical={() => {
-              setActiveSection('electrical');
-              setElectricalTab('panels');
-            }}
+            onOpenElectrical={() => openElectrical('panels')}
           />
         )}
 
@@ -534,10 +638,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
             jumpNonce={projectJump?.nonce ?? null}
             onJumpConsumed={handleProjectJumpConsumed}
             onOpenFloor={(floorId, roomId = null) => openFloor(floorId, null, roomId)}
-            onOpenUpgrades={() => {
-              setActiveSection('electrical');
-              setElectricalTab('upgrades');
-            }}
+            onOpenUpgrades={() => openElectrical('upgrades')}
           />
         )}
 
@@ -562,20 +663,35 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         )}
 
         {activeSection === 'assets' && assetTab === 'documents' && (
-          <DocumentsView key={`documents-${refreshNonce}`} readOnly={isViewer} />
+          <DocumentsView
+            key={`documents-${refreshNonce}`}
+            readOnly={isViewer}
+            initialDocumentId={documentJump?.documentId ?? null}
+            jumpNonce={documentJump?.nonce ?? null}
+            onJumpConsumed={handleDocumentJumpConsumed}
+          />
         )}
 
         {activeSection === 'assets' && assetTab === 'consumables' && (
           <ConsumablesView
             key={`consumables-${refreshNonce}`}
             readOnly={isViewer}
+            initialConsumableId={consumableJump?.consumableId ?? null}
+            jumpNonce={consumableJump?.nonce ?? null}
+            onJumpConsumed={handleConsumableJumpConsumed}
             onOpenAsset={(assetId) => openAsset(assetId)}
             onOpenMaintenance={(taskId) => openMaintenance(taskId)}
           />
         )}
 
         {activeSection === 'assets' && assetTab === 'vendors' && (
-          <VendorsView key={`vendors-${refreshNonce}`} readOnly={isViewer} />
+          <VendorsView
+            key={`vendors-${refreshNonce}`}
+            readOnly={isViewer}
+            initialVendorId={vendorJump?.vendorId ?? null}
+            jumpNonce={vendorJump?.nonce ?? null}
+            onJumpConsumed={handleVendorJumpConsumed}
+          />
         )}
 
         {activeSection === 'electrical' && electricalTab === 'panels' && (
@@ -665,18 +781,9 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
           onSelectProject={(projectId) => openProject(projectId)}
           onSelectAsset={(assetId) => openAsset(assetId)}
           onSelectRoomSpec={(roomId) => openRoomSpecs(roomId)}
-          onSelectDocuments={() => {
-            setActiveSection('assets');
-            setAssetTab('documents');
-          }}
-          onSelectVendors={() => {
-            setActiveSection('assets');
-            setAssetTab('vendors');
-          }}
-          onSelectConsumables={() => {
-            setActiveSection('assets');
-            setAssetTab('consumables');
-          }}
+          onSelectDocuments={(documentId) => openDocuments(documentId)}
+          onSelectVendors={(vendorId) => openVendors(vendorId)}
+          onSelectConsumables={(consumableId) => openConsumables(consumableId)}
           onClose={() => setShowSearch(false)}
         />
       )}

@@ -341,8 +341,9 @@ export function AdminSettingsModal({ onClose }: AdminSettingsModalProps) {
           <button
             type="button"
             onClick={onClose}
+            disabled={busy || Boolean(qrTarget)}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
