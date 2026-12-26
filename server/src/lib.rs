@@ -437,7 +437,6 @@ pub fn build_router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(1024 * 1024));
 
     let protected_admin = Router::new()
-        .route("/backup/export", get(routes::backup::export))
         .route(
             "/users",
             get(routes::users::list_users).post(routes::users::create_user),
@@ -508,6 +507,15 @@ pub fn build_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024));
 
+    let protected_backup_export = Router::new()
+        .route("/backup/export", get(routes::backup::export))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_admin_middleware,
+        ))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(RequestBodyLimitLayer::new(64 * 1024));
+
     let protected_backup_import = Router::new()
         .route("/backup/import", post(routes::backup::import))
         .layer(middleware::from_fn_with_state(
@@ -517,16 +525,30 @@ pub fn build_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(RequestBodyLimitLayer::new(50 * 1024 * 1024));
 
-    let api_router = Router::new()
+    let backup_api_router = Router::new()
+        .merge(protected_backup_export)
+        .merge(protected_backup_import)
+        .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(180),
+        ));
+
+    let standard_api_router = Router::new()
         .merge(public_auth_write)
         .merge(public_routes)
         .merge(protected_self_auth)
         .merge(protected_standard)
         .merge(protected_admin)
         .merge(protected_image_uploads)
-        .merge(protected_backup_import)
         .fallback(|| async { AppError::NotFound("API endpoint not found".to_string()) })
-        .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware));
+        .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(30),
+        ));
+
+    let api_router = standard_api_router.merge(backup_api_router);
 
     let mut router = Router::new().nest("/api", api_router);
 
@@ -534,17 +556,19 @@ pub fn build_router(state: AppState) -> Router {
     if static_dir.is_dir() {
         let index_file = static_dir.join("index.html");
         let serve_dir = ServeDir::new(static_dir).fallback(ServeFile::new(index_file));
-        router = router.fallback_service(serve_dir);
+        let static_router = Router::new()
+            .fallback_service(serve_dir)
+            .layer(TimeoutLayer::with_status_code(
+                StatusCode::REQUEST_TIMEOUT,
+                Duration::from_secs(30),
+            ));
+        router = router.fallback_service(static_router);
     }
 
     router
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_headers_middleware,
-        ))
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(30),
         ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)

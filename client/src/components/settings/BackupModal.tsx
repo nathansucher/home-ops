@@ -80,7 +80,7 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
             <div className="text-xs font-semibold mb-1">Export Household Data</div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
-              Download a full <code>.zip</code> archive containing all maintenance tasks, projects, panels, breakers, floor plans, upgrades, and uploaded images, or export <code>.json</code> only.
+              Download a full <code>.zip</code> archive containing all household records, maintenance tasks, projects, panels, breakers, floor plans, upgrades, documents, and uploaded images, or export <code>.json</code> only. User accounts, share links, and notification channels remain instance-local and are not included.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -110,7 +110,7 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
               Restore from Backup
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
-              Restoring validates schema version, slot rules, and image magic bytes atomically inside one SQLite transaction. Existing panels &amp; floors will be replaced (login credentials are preserved).
+              Restoring validates schema version, slot rules, and file magic bytes atomically inside one SQLite transaction. Existing household data will be replaced; login credentials, household user accounts, share links, and notification channels are preserved on this instance.
             </p>
             {!pendingRestoreFile ? (
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
