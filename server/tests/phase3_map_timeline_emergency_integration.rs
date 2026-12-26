@@ -1233,3 +1233,304 @@ async fn phase3_adversarial_review_regressions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn overview_reports_overloaded_breakers_and_timeline_distinguishes_asset_dates_and_active_expenses() {
+    async fn send_json(
+        app: &axum::Router,
+        method: Method,
+        uri: &str,
+        cookie: Option<&str>,
+        payload: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-requested-with", "fetch");
+        if let Some(c) = cookie {
+            builder = builder.header(header::COOKIE, c);
+        }
+        let body = if let Some(val) = payload {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(val.to_string())
+        } else {
+            Body::empty()
+        };
+        let resp = app.clone().oneshot(builder.body(body).unwrap()).await.unwrap();
+        let status = resp.status();
+        let json = body_json(resp).await;
+        (status, json)
+    }
+
+    let dir = temp_data_dir("ov-tl-69");
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool.clone(), test_config(dir.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    // 1. Active panel with 20A breaker carrying 2 outlet accessories (19.5A) + 2 lights (1.0A) = 20.5A (103%)
+    //    Verifies separate subqueries do not multiply light counts across accessories.
+    let (st, panel) = send_json(
+        &app,
+        Method::POST,
+        "/api/panels",
+        Some(&cookie),
+        Some(json!({
+            "name": "Main Panel",
+            "bus_type": "main_breaker",
+            "breaker_style": "toggle",
+            "column_layout": "odd_even",
+            "phase_layout": "alternating_rows",
+            "total_slots": 20
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let panel_id = panel["id"].as_str().unwrap();
+
+    let (st, brk_over) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/panels/{panel_id}/breakers"),
+        Some(&cookie),
+        Some(json!({
+            "label": "Kitchen Outlets",
+            "amperage": 20,
+            "poles": 1,
+            "slots": [{ "slot_number": 1, "half_slot": "A" }, { "slot_number": 1, "half_slot": "B" }]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let brk_over_id = brk_over["id"].as_str().unwrap();
+
+    let (st, brk_ok) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/panels/{panel_id}/breakers"),
+        Some(&cookie),
+        Some(json!({
+            "label": "Hallway",
+            "amperage": 20,
+            "poles": 1,
+            "slots": [{ "slot_number": 2, "half_slot": "A" }, { "slot_number": 2, "half_slot": "B" }]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let brk_ok_id = brk_ok["id"].as_str().unwrap();
+
+    let (st, floor) = send_json(
+        &app,
+        Method::POST,
+        "/api/floors",
+        Some(&cookie),
+        Some(json!({ "name": "Main Floor" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap();
+
+    let (st, outlet) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(&cookie),
+        Some(json!({
+            "name": "Counter Outlet",
+            "fixture_type": "outlet",
+            "breaker_id": brk_over_id,
+            "x": 10,
+            "y": 10
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let outlet_id = outlet["id"].as_str().unwrap();
+
+    for (name, amps) in [("Fridge", 7.5), ("Microwave", 12.0)] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/fixtures/{outlet_id}/accessories"),
+            Some(&cookie),
+            Some(json!({
+                "name": name,
+                "category": "kitchen",
+                "amps": amps,
+                "voltage": 120,
+                "quantity": 1
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    for i in 0..2 {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/floors/{floor_id}/fixtures"),
+            Some(&cookie),
+            Some(json!({
+                "name": format!("Light {i}"),
+                "fixture_type": "light",
+                "breaker_id": brk_over_id,
+                "x": 20 + i,
+                "y": 20
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    // Light on healthy breaker should not appear in overloaded_breakers
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(&cookie),
+        Some(json!({
+            "name": "Hall Light",
+            "fixture_type": "light",
+            "breaker_id": brk_ok_id,
+            "x": 30,
+            "y": 30
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, ov) = send_json(&app, Method::GET, "/api/overview", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let over = ov["electrical"]["overloaded_breakers"].as_array().unwrap();
+    assert_eq!(over.len(), 1);
+    assert_eq!(over[0]["breaker_id"], brk_over_id);
+    assert_eq!(over[0]["estimated_load_amps"], 20.5);
+    assert_eq!(over[0]["amperage"], 20);
+    // Matches slot_validation.rs ((20.5 / 20.0) * 100.0).round() == 102
+    assert_eq!(over[0]["load_pct"], 102);
+
+    // 2. Timeline distinguishes purchase_date vs install_date
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/assets",
+        Some(&cookie),
+        Some(json!({
+            "name": "Purchased Heater",
+            "category": "plumbing",
+            "purchase_date": "2025-01-15"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/assets",
+        Some(&cookie),
+        Some(json!({
+            "name": "Installed Boiler",
+            "category": "hvac",
+            "purchase_date": "2025-02-01",
+            "install_date": "2025-02-10"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // 3. Timeline includes active project purchased/ordered expenses and omits completed/planned duplicates
+    let (st, active_proj) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        Some(&cookie),
+        Some(json!({ "title": "Kitchen Refresh", "category": "remodel", "status": "in_progress" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let active_proj_id = active_proj["id"].as_str().unwrap();
+
+    for (title, amount, status) in [
+        ("Paint Cans", 15000, "purchased"),
+        ("Light Trim", 45000, "ordered"),
+        ("Future Island", 90000, "planned"),
+    ] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/projects/{active_proj_id}/expenses"),
+            Some(&cookie),
+            Some(json!({
+                "title": title,
+                "amount_cents": amount,
+                "status": status,
+                "incurred_date": "2025-05-01"
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    let (st, done_proj) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        Some(&cookie),
+        Some(json!({
+            "title": "Old Deck",
+            "category": "exterior",
+            "status": "completed",
+            "completed_at": "2025-06-01T00:00:00+00:00"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let done_proj_id = done_proj["id"].as_str().unwrap();
+    sqlx::query("UPDATE projects SET completed_at = '2025-06-01T00:00:00+00:00' WHERE id = ?")
+        .bind(done_proj_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{done_proj_id}/expenses"),
+        Some(&cookie),
+        Some(json!({
+            "title": "Deck Boards",
+            "amount_cents": 20000,
+            "status": "purchased",
+            "incurred_date": "2025-05-20"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, tl) = send_json(
+        &app,
+        Method::GET,
+        "/api/timeline?year=2025",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let events = tl.as_array().unwrap();
+
+    let purchased = events.iter().find(|e| e["title"] == "Purchased Heater").unwrap();
+    assert!(purchased["subtitle"].as_str().unwrap().starts_with("Asset purchased"));
+
+    let installed = events.iter().find(|e| e["title"] == "Installed Boiler").unwrap();
+    assert!(installed["subtitle"].as_str().unwrap().starts_with("Asset installed"));
+
+    assert!(events.iter().any(|e| e["title"] == "Paint Cans" && e["cost_cents"] == 15000));
+    assert!(events.iter().any(|e| e["title"] == "Light Trim" && e["cost_cents"] == 45000));
+    assert!(!events.iter().any(|e| e["title"] == "Future Island"));
+    assert!(events.iter().any(|e| e["title"] == "Old Deck" && e["cost_cents"] == 20000));
+    assert!(!events.iter().any(|e| e["title"] == "Deck Boards"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
