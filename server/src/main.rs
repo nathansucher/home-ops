@@ -23,20 +23,21 @@ async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
     if args.get(1).map(String::as_str) == Some("--healthcheck") {
-        let config = Config::from_env();
+        let config = Config::from_env_without_secrets();
         return run_healthcheck(&config.host, config.port);
     }
 
     if args.get(1).map(String::as_str) == Some("reset-password") {
-        let config = Config::from_env();
+        let config = Config::from_env_without_secrets();
         return match handle_reset_password_cli(&config, &args[2..]).await {
-            Ok(()) => {
+            Ok(true) => {
                 println!(
                     "Password updated and existing sessions cleared ({}).",
                     config.db_path().display()
                 );
                 ExitCode::SUCCESS
             }
+            Ok(false) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Failed to reset password: {err}");
                 ExitCode::FAILURE
@@ -51,7 +52,13 @@ async fn main() -> ExitCode {
         )
         .init();
 
-    let mut config = Config::from_env();
+    let mut config = match Config::from_env() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            tracing::error!(error = %err, "Invalid configuration");
+            return ExitCode::FAILURE;
+        }
+    };
 
     if let Err(err) = tokio::fs::create_dir_all(config.uploads_dir()).await {
         tracing::error!(error = %err, dir = %config.uploads_dir().display(), "Failed to create data directory");
@@ -208,34 +215,94 @@ fn harden_data_permissions(config: &Config) {
     let _ = config;
 }
 
-async fn handle_reset_password_cli(config: &Config, args: &[String]) -> Result<(), String> {
+const RESET_PASSWORD_USAGE: &str =
+    "Usage: home-breaker-panel reset-password <username> [--password-stdin] [--create]";
+
+#[derive(Debug, PartialEq, Eq)]
+struct ResetPasswordArgs<'a> {
+    help: bool,
+    create_if_missing: bool,
+    password_stdin: bool,
+    username: &'a str,
+    password_arg: Option<&'a str>,
+}
+
+fn parse_reset_password_args(args: &[String]) -> Result<ResetPasswordArgs<'_>, String> {
     let mut create_if_missing = false;
     let mut password_stdin = false;
     let mut positional: Vec<&str> = Vec::new();
+    let mut end_of_flags = false;
 
     for arg in args {
-        match arg.as_str() {
-            "--create" => create_if_missing = true,
-            "--password-stdin" => password_stdin = true,
-            _ => positional.push(arg.as_str()),
+        if !end_of_flags && arg == "--" {
+            end_of_flags = true;
+            continue;
         }
+        if !end_of_flags {
+            match arg.as_str() {
+                "-h" | "--help" => {
+                    return Ok(ResetPasswordArgs {
+                        help: true,
+                        create_if_missing: false,
+                        password_stdin: false,
+                        username: "",
+                        password_arg: None,
+                    });
+                }
+                "--create" => {
+                    create_if_missing = true;
+                    continue;
+                }
+                "--password-stdin" => {
+                    password_stdin = true;
+                    continue;
+                }
+                flag if flag.starts_with('-') && flag != "-" => {
+                    let display_flag = flag.split_once('=').map_or(flag, |(name, _)| name);
+                    return Err(format!("Unknown flag '{display_flag}'. {RESET_PASSWORD_USAGE}"));
+                }
+                _ => {}
+            }
+        }
+        positional.push(arg.as_str());
     }
 
     if positional.is_empty() || positional.len() > 2 || (password_stdin && positional.len() != 1) {
-        return Err(
-            "Usage: home-breaker-panel reset-password <username> [--password-stdin] [--create]"
-                .to_string(),
-        );
+        return Err(RESET_PASSWORD_USAGE.to_string());
     }
 
-    let raw_username = positional[0];
-    let raw_password = if let Some(arg_pw) = positional.get(1) {
+    Ok(ResetPasswordArgs {
+        help: false,
+        create_if_missing,
+        password_stdin,
+        username: positional[0],
+        password_arg: positional.get(1).copied(),
+    })
+}
+
+async fn handle_reset_password_cli(config: &Config, args: &[String]) -> Result<bool, String> {
+    let parsed = parse_reset_password_args(args)?;
+    if parsed.help {
+        println!("{RESET_PASSWORD_USAGE}");
+        return Ok(false);
+    }
+
+    // Validate username and DB existence before prompting or reading stdin.
+    validate_username(parsed.username).map_err(|e| e.to_string())?;
+    if !parsed.create_if_missing && !config.db_path().exists() {
+        return Err(format!(
+            "Database not found at '{}' (set DATA_DIR or pass --create)",
+            config.db_path().display()
+        ));
+    }
+
+    let raw_password = if let Some(arg_pw) = parsed.password_arg {
         eprintln!(
             "Warning: passing passwords as CLI arguments exposes them in process listings; prefer --password-stdin."
         );
-        (*arg_pw).to_string()
+        arg_pw.to_string()
     } else {
-        if !password_stdin {
+        if !parsed.password_stdin {
             eprint!("Enter new password: ");
             let _ = std::io::stderr().flush();
         }
@@ -247,16 +314,14 @@ async fn handle_reset_password_cli(config: &Config, args: &[String]) -> Result<(
         line.trim_end_matches(&['\r', '\n'][..]).to_string()
     };
 
-    if !create_if_missing && !config.db_path().exists() {
-        return Err(format!(
-            "Database not found at '{}' (set DATA_DIR or pass --create)",
-            config.db_path().display()
-        ));
-    }
+    validate_password(&raw_password).map_err(|e| e.to_string())?;
 
-    run_reset_password(config, raw_username, &raw_password).await?;
-    harden_data_permissions(config);
-    Ok(())
+    let result = run_reset_password(config, parsed.username, &raw_password).await;
+    if config.db_path().exists() {
+        harden_data_permissions(config);
+    }
+    result?;
+    Ok(true)
 }
 
 async fn run_reset_password(
@@ -264,6 +329,9 @@ async fn run_reset_password(
     raw_username: &str,
     raw_password: &str,
 ) -> Result<(), String> {
+    let username = validate_username(raw_username).map_err(|e| e.to_string())?;
+    validate_password(raw_password).map_err(|e| e.to_string())?;
+
     std::fs::create_dir_all(config.uploads_dir())
         .map_err(|e| format!("create data dir: {e}"))?;
 
@@ -271,8 +339,27 @@ async fn run_reset_password(
         .await
         .map_err(|e| format!("init db: {e}"))?;
 
-    let username = validate_username(raw_username).map_err(|e| e.to_string())?;
-    validate_password(raw_password).map_err(|e| e.to_string())?;
+    // Check target existence before paying Argon2id hashing cost.
+    let existing_household: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM household_users WHERE LOWER(username) = LOWER(?)",
+    )
+    .bind(&username)
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if existing_household.is_none()
+        && let Some((owner_name,)) =
+            sqlx::query_as::<_, (String,)>("SELECT username FROM auth_user WHERE id = 1")
+                .fetch_optional(&pool)
+                .await
+                .map_err(|e| e.to_string())?
+        && !owner_name.eq_ignore_ascii_case(&username)
+    {
+        return Err(format!(
+            "No user found named '{username}' (existing owner account is '{owner_name}')"
+        ));
+    }
 
     let semaphore = Arc::new(Semaphore::new(1));
     let password_hash = hash_password(raw_password.to_string(), semaphore)
@@ -365,5 +452,87 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use home_breaker_panel::config::CookieSecureMode;
+    use uuid::Uuid;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_reset_password_args_rejects_unknown_flags() {
+        for bad in [
+            vec!["admin", "--stdin"],
+            vec!["--bogus", "admin"],
+            vec!["admin", "-x"],
+            vec!["--password", "admin"],
+        ] {
+            let err = parse_reset_password_args(&args(&bad)).expect_err("expected unknown flag error");
+            assert!(err.contains("Unknown flag"), "unexpected error: {err}");
+            assert!(err.contains("Usage:"), "missing usage hint: {err}");
+        }
+
+        let redacted_raw = args(&["admin", "--password=SuperSecret123!"]);
+        let redacted_err = parse_reset_password_args(&redacted_raw).expect_err("expected unknown flag error");
+        assert!(redacted_err.contains("Unknown flag '--password'"));
+        assert!(!redacted_err.contains("SuperSecret123!"));
+    }
+
+    #[test]
+    fn parse_reset_password_args_enforces_positional_counts() {
+        assert!(parse_reset_password_args(&args(&[])).is_err());
+        assert!(parse_reset_password_args(&args(&["admin", "--password-stdin", "extra"])).is_err());
+        assert!(parse_reset_password_args(&args(&["admin", "pw1", "pw2"])).is_err());
+    }
+
+    #[test]
+    fn parse_reset_password_args_accepts_valid_forms_and_double_dash() {
+        let stdin_raw = args(&["admin", "--password-stdin"]);
+        let stdin_case = parse_reset_password_args(&stdin_raw).unwrap();
+        assert_eq!(stdin_case.username, "admin");
+        assert!(stdin_case.password_stdin);
+        assert!(!stdin_case.create_if_missing);
+        assert!(stdin_case.password_arg.is_none());
+
+        let create_raw = args(&["--create", "admin", "--password-stdin"]);
+        let create_case = parse_reset_password_args(&create_raw).unwrap();
+        assert_eq!(create_case.username, "admin");
+        assert!(create_case.create_if_missing);
+        assert!(create_case.password_stdin);
+
+        let dash_raw = args(&["admin", "--", "-weirdpass-"]);
+        let dash_pw = parse_reset_password_args(&dash_raw).unwrap();
+        assert_eq!(dash_pw.username, "admin");
+        assert_eq!(dash_pw.password_arg, Some("-weirdpass-"));
+
+        let help_raw = args(&["--help"]);
+        let help_case = parse_reset_password_args(&help_raw).unwrap();
+        assert!(help_case.help);
+    }
+
+    #[tokio::test]
+    async fn run_reset_password_validates_before_creating_db() {
+        let dir = std::env::temp_dir().join(format!("home-ops-cli-test-{}", Uuid::new_v4()));
+        let cfg = Config {
+            host: "127.0.0.1".to_string(),
+            port: 8080,
+            data_dir: dir.clone(),
+            static_dir: dir.clone(),
+            cookie_secure: CookieSecureMode::Auto,
+            trust_proxy: false,
+            app_username: None,
+            app_password: None,
+        };
+
+        assert!(run_reset_password(&cfg, "admin", "short").await.is_err());
+        assert!(run_reset_password(&cfg, " ", "ValidPass123!").await.is_err());
+        assert!(!cfg.db_path().exists(), "DB should not be created on invalid input");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
