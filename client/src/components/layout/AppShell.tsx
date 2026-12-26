@@ -312,19 +312,19 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
   const isWideTrace = activeSection === 'electrical' && electricalTab === 'trace';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-20 md:pb-0">
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-20 lg:pb-0">
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30 dark:text-amber-400">
               <Home className="h-4 w-4" />
             </div>
-            <div className="flex min-w-0 items-baseline gap-2">
+            <div className="flex items-baseline gap-2">
               <span className="whitespace-nowrap text-sm sm:text-base font-semibold tracking-tight">
                 Home Ops
               </span>
               {version && (
-                <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                <span className="hidden xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   v{version}
                 </span>
@@ -332,7 +332,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-1">
+          <nav className="hidden lg:flex shrink-0 items-center gap-1">
             {sectionItems.map((item) => {
               const Icon = item.icon;
               const active = activeSection === item.key;
@@ -341,13 +341,13 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
                   key={item.key}
                   type="button"
                   onClick={() => handleSelectSection(item.key)}
-                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  className={`flex whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 xl:px-3 py-1.5 text-xs font-medium transition ${
                     active
                       ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   {item.label}
                 </button>
               );
@@ -358,18 +358,18 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
             <button
               type="button"
               onClick={() => setShowSearch(true)}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1.5 xl:px-2.5 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               title="Search (Cmd/Ctrl+K)"
             >
               <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Search</span>
-              <kbd className="hidden lg:inline rounded-sm bg-slate-200 px-1 text-[10px] font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+              <span className="hidden xl:inline">Search</span>
+              <kbd className="hidden xl:inline rounded-sm bg-slate-200 px-1 text-[10px] font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                 ⌘K
               </kbd>
             </button>
 
             {isViewer && (
-              <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+              <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
                 View Only
               </span>
             )}
@@ -426,7 +426,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              <span className="hidden sm:inline whitespace-nowrap">Sign Out</span>
             </button>
           </div>
         </div>
@@ -628,7 +628,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         )}
       </main>
 
-      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">
+      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
         {sectionItems.map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.key;

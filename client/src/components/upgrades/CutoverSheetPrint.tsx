@@ -1,10 +1,27 @@
 import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
-import { ACCESSORY_TYPE_LABELS, Breaker, PanelAccessory } from '../../types/panel';
+import {
+  ACCESSORY_TYPE_LABELS,
+  Breaker,
+  BreakerStyle,
+  BusType,
+  PanelAccessory,
+} from '../../types/panel';
 import { NecChecklist, UpgradeDetail } from '../../types/upgrade';
 import { formatSlotSummary } from '../../utils/panelGeometry';
 import { useDialogBehavior } from '../ui/Modal';
+
+const BREAKER_STYLE_LABELS: Record<BreakerStyle, string> = {
+  toggle: 'Toggle',
+  pushmatic: 'Pushmatic',
+};
+
+const BUS_TYPE_LABELS: Record<BusType, string> = {
+  main_breaker: 'Main Breaker',
+  main_lug: 'Main Lug',
+  split_bus: 'Split-Bus',
+};
 
 interface CutoverSheetPrintProps {
   upgrade: UpgradeDetail;
@@ -123,8 +140,14 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                 Panel Swap Cutover Sheet — {upgrade.name}
               </h1>
               <p className="text-xs text-slate-700 mt-0.5">
-                <strong>From:</strong> {upgrade.source_panel.name} ({upgrade.source_panel.breaker_style},{' '}
-                {upgrade.source_panel.bus_type}) → <strong>To:</strong> {upgrade.target_panel.name} (
+                <strong>From:</strong> {upgrade.source_panel.name} (
+                {upgrade.source_panel.main_amperage ? `${upgrade.source_panel.main_amperage}A, ` : ''}
+                {upgrade.source_panel.total_slots} spaces,{' '}
+                {BREAKER_STYLE_LABELS[upgrade.source_panel.breaker_style] ??
+                  upgrade.source_panel.breaker_style}
+                ,{' '}
+                {BUS_TYPE_LABELS[upgrade.source_panel.bus_type] ?? upgrade.source_panel.bus_type}
+                ) → <strong>To:</strong> {upgrade.target_panel.name} (
                 {upgrade.target_panel.main_amperage ?? '—'}A, {upgrade.target_panel.total_slots} spaces,{' '}
                 {upgrade.target_panel.plug_on_neutral ? 'Plug-On Neutral' : 'Standard Neutral'})
               </p>
@@ -205,7 +228,10 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                           ) : tgt ? (
                             <span>
                               <strong>#{formatSlotSummary(tgt.slots)}</strong> · {tgt.label || 'Unnamed'} (
-                              {tgt.amperage ?? '—'}A {tgt.poles}P {tgt.protection_type.toUpperCase()}
+                              {tgt.amperage ?? '—'}A {tgt.poles}P
+                              {tgt.protection_type !== 'standard'
+                                ? ` ${tgt.protection_type.toUpperCase()}`
+                                : ''}
                               {tgt.is_generator_backed ? ' · GEN-BACKED' : ''})
                             </span>
                           ) : (
@@ -236,7 +262,10 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                   </td>
                   <td className="border border-black px-2 py-1.5">
                     <strong>#{formatSlotSummary(nt.slots)}</strong> · {nt.label || 'Unnamed'} (
-                    {nt.amperage ?? '—'}A {nt.poles}P {nt.protection_type.toUpperCase()}
+                    {nt.amperage ?? '—'}A {nt.poles}P
+                    {nt.protection_type !== 'standard'
+                      ? ` ${nt.protection_type.toUpperCase()}`
+                      : ''}
                     {nt.is_generator_backed ? ' · GEN-BACKED' : ''})
                   </td>
                   <td className="border border-black px-2 py-1.5 text-[11px]">
