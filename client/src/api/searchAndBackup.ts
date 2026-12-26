@@ -189,8 +189,8 @@ export async function downloadBackup(format: 'zip' | 'json'): Promise<void> {
   link.href = url;
   link.download =
     format === 'zip'
-      ? 'home-breaker-panel-backup.zip'
-      : 'home-breaker-panel-backup.json';
+      ? 'home-ops-backup.zip'
+      : 'home-ops-backup.json';
   document.body.appendChild(link);
   link.click();
   link.remove();
