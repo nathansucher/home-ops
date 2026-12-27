@@ -34,7 +34,8 @@ RUN apt-get update \
     && mkdir -p /data/uploads /app/static \
     && chown -R appuser:appuser /data
 
-COPY --from=builder /app/server/target/release/home-breaker-panel /usr/local/bin/home-breaker-panel
+COPY --from=builder /app/server/target/release/home-breaker-panel /usr/local/bin/home-ops
+RUN ln -s /usr/local/bin/home-ops /usr/local/bin/home-breaker-panel
 COPY --from=client-builder /app/client/dist /app/static
 
 ENV HOST=0.0.0.0 \
@@ -49,6 +50,6 @@ VOLUME ["/data"]
 USER appuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["/usr/local/bin/home-breaker-panel", "--healthcheck"]
+    CMD ["/usr/local/bin/home-ops", "--healthcheck"]
 
-ENTRYPOINT ["/usr/local/bin/home-breaker-panel"]
+ENTRYPOINT ["/usr/local/bin/home-ops"]

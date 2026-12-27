@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Backup `.zip` export and import now stream through temp files with RAII cleanup and startup orphan sweeping, using a dedicated 180s timeout separate from the 30s default API timeout (#66, #73).
 - Renamed backup filenames to `home-ops-backup.zip` and `home-ops-backup.json`, and documented that instance-local user accounts, share links, and notification channels are excluded from backups (#66, #73).
 - `Config::from_env()` now surfaces explicit errors for invalid `APP_PASSWORD_FILE` or non-UTF-8 env vars, and `reset-password` validates flags strictly without echoing `=value` secrets (#67, #74).
+- Installed the Docker image binary at `/usr/local/bin/home-ops` (used by `ENTRYPOINT`, `HEALTHCHECK`, and CLI usage/docs) with a `/usr/local/bin/home-breaker-panel` compatibility symlink.
 
 ### Fixed
 
