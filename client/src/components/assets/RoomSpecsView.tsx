@@ -245,7 +245,8 @@ function RoomSpecModal({
   onSaved: () => void;
   onClose: () => void;
 }) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [roomId, setRoomId] = useState(spec?.room_id ?? defaultRoomId);
   const [specType, setSpecType] = useState<SpecType>(spec?.spec_type ?? 'paint');
   const [label, setLabel] = useState(spec?.label ?? '');
@@ -308,10 +309,11 @@ function RoomSpecModal({
       <form onSubmit={handleSubmit} className="space-y-3 text-xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-room`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Room *
             </label>
             <select
+              id={`${baseId}-room`}
               value={roomId}
               onChange={(e) => setRoomId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -324,10 +326,11 @@ function RoomSpecModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-type`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Type
             </label>
             <select
+              id={`${baseId}-type`}
               value={specType}
               onChange={(e) => setSpecType(e.target.value as SpecType)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -342,10 +345,11 @@ function RoomSpecModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-label`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Label *
           </label>
           <input
+            id={`${baseId}-label`}
             type="text"
             required
             value={label}
@@ -357,10 +361,11 @@ function RoomSpecModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-brand`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Brand
             </label>
             <input
+              id={`${baseId}-brand`}
               type="text"
               value={brand}
               onChange={(e) => setBrand(e.target.value)}
@@ -369,10 +374,11 @@ function RoomSpecModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-color-name`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Color Name
             </label>
             <input
+              id={`${baseId}-color-name`}
               type="text"
               value={colorName}
               onChange={(e) => setColorName(e.target.value)}
@@ -384,10 +390,11 @@ function RoomSpecModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-color-hex`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Color Hex
             </label>
             <input
+              id={`${baseId}-color-hex`}
               type="text"
               value={colorHex}
               onChange={(e) => setColorHex(e.target.value)}
@@ -396,10 +403,11 @@ function RoomSpecModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-finish`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Finish / SKU
             </label>
             <input
+              id={`${baseId}-finish`}
               type="text"
               value={finishOrSku}
               onChange={(e) => setFinishOrSku(e.target.value)}
@@ -408,10 +416,11 @@ function RoomSpecModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-size`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Size / Qty
             </label>
             <input
+              id={`${baseId}-size`}
               type="text"
               value={dimensionsOrQty}
               onChange={(e) => setDimensionsOrQty(e.target.value)}
@@ -422,10 +431,11 @@ function RoomSpecModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-notes`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Notes
           </label>
           <textarea
+            id={`${baseId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

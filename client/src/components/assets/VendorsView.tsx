@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Edit2, Globe, Mail, Phone, Plus, Trash2, X } from 'lucide-react';
 import {
   createVendor,
@@ -27,13 +27,28 @@ function safeHttpUrl(raw: string): string | null {
   }
 }
 
-export function VendorsView({ readOnly = false }: { readOnly?: boolean }) {
+interface VendorsViewProps {
+  readOnly?: boolean;
+  initialVendorId?: string | null;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
+}
+
+export function VendorsView({
+  readOnly = false,
+  initialVendorId = null,
+  jumpNonce = null,
+  onJumpConsumed,
+}: VendorsViewProps) {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tradeFilter, setTradeFilter] = useState('');
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Vendor | null>(null);
   const [showModal, setShowModal] = useState(false);
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const pendingScrollIdRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -57,11 +72,42 @@ export function VendorsView({ readOnly = false }: { readOnly?: boolean }) {
     [vendors, tradeFilter]
   );
 
+  useEffect(() => {
+    if (initialVendorId && jumpNonce != null) {
+      const filtersAlreadyClear = tradeFilter === '';
+      setTradeFilter('');
+      setHighlightedId(initialVendorId);
+      const existingEl = itemRefs.current.get(initialVendorId);
+      if (filtersAlreadyClear && !loading && existingEl) {
+        existingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pendingScrollIdRef.current = null;
+      } else {
+        pendingScrollIdRef.current = initialVendorId;
+      }
+      onJumpConsumed?.(jumpNonce);
+    }
+  }, [initialVendorId, jumpNonce, onJumpConsumed, tradeFilter, loading]);
+
+  useEffect(() => {
+    if (loading || !pendingScrollIdRef.current) return;
+    const el = itemRefs.current.get(pendingScrollIdRef.current);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pendingScrollIdRef.current = null;
+    } else if (tradeFilter === '') {
+      pendingScrollIdRef.current = null;
+    }
+  }, [loading, filtered, tradeFilter]);
+
   async function handleDelete(v: Vendor) {
     if (!window.confirm(`Delete vendor "${v.name}"?`)) return;
     try {
       await deleteVendor(v.id);
       setVendors((prev) => prev.filter((x) => x.id !== v.id));
+      setHighlightedId((prev) => (prev === v.id ? null : prev));
+      if (pendingScrollIdRef.current === v.id) {
+        pendingScrollIdRef.current = null;
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete vendor.');
     }
@@ -121,7 +167,15 @@ export function VendorsView({ readOnly = false }: { readOnly?: boolean }) {
           {filtered.map((v) => (
             <div
               key={v.id}
-              className="rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
+              ref={(el) => {
+                if (el) itemRefs.current.set(v.id, el);
+                else itemRefs.current.delete(v.id);
+              }}
+              className={`rounded-xl border bg-white p-4 text-xs dark:bg-slate-900 ${
+                highlightedId === v.id
+                  ? 'border-amber-500 ring-2 ring-amber-500/40'
+                  : 'border-slate-200 dark:border-slate-800'
+              }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -230,7 +284,8 @@ function VendorModal({
   onSaved: () => void;
   onClose: () => void;
 }) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [name, setName] = useState(vendor?.name ?? '');
   const [trade, setTrade] = useState<VendorTrade>(vendor?.trade ?? 'electrical');
   const [phone, setPhone] = useState(vendor?.phone ?? '');
@@ -289,10 +344,11 @@ function VendorModal({
       <form onSubmit={handleSubmit} className="space-y-3 text-xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-name`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Name *
             </label>
             <input
+              id={`${baseId}-name`}
               type="text"
               required
               value={name}
@@ -301,10 +357,11 @@ function VendorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-trade`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Trade
             </label>
             <select
+              id={`${baseId}-trade`}
               value={trade}
               onChange={(e) => setTrade(e.target.value as VendorTrade)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -320,10 +377,11 @@ function VendorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-phone`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Phone
             </label>
             <input
+              id={`${baseId}-phone`}
               type="text"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
@@ -331,10 +389,11 @@ function VendorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-email`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Email
             </label>
             <input
+              id={`${baseId}-email`}
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -345,10 +404,11 @@ function VendorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-website`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Website
             </label>
             <input
+              id={`${baseId}-website`}
               type="text"
               value={website}
               onChange={(e) => setWebsite(e.target.value)}
@@ -357,10 +417,11 @@ function VendorModal({
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-license`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               License #
             </label>
             <input
+              id={`${baseId}-license`}
               type="text"
               value={licenseNumber}
               onChange={(e) => setLicenseNumber(e.target.value)}
@@ -370,10 +431,11 @@ function VendorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-notes`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Notes
           </label>
           <textarea
+            id={`${baseId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
