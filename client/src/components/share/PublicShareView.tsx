@@ -65,7 +65,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 py-8 px-4 text-slate-900">
+    <div className="min-h-screen bg-slate-100 py-8 px-4 text-slate-900 print:min-h-0 print:bg-white print:p-0">
       <div className="print-sheet mx-auto max-w-4xl space-y-6 rounded-2xl border border-slate-300 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b-2 border-slate-900 pb-4">
           <div>
@@ -101,7 +101,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
         </div>
 
         <section>
-          <h2 className="mb-2 flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-red-700">
+          <h2 className="mb-2 flex break-after-avoid items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-red-700">
             <ShieldAlert className="h-4 w-4" />
             Emergency Shutoffs
           </h2>
@@ -110,7 +110,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {data.shutoff_pins.map((pin) => (
-                <div key={pin.id} className="rounded-lg border border-red-200 bg-red-50/40 p-3 text-xs">
+                <div key={pin.id} className="break-inside-avoid rounded-lg border border-red-200 bg-red-50/40 p-3 text-xs">
                   <div className="font-semibold text-slate-900">{pin.name}</div>
                   <div className="text-[11px] text-slate-600">
                     {pin.floor_name}
@@ -124,7 +124,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
         </section>
 
         <section>
-          <h2 className="mb-2 flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-800">
+          <h2 className="mb-2 flex break-after-avoid items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-800">
             <Cpu className="h-4 w-4" />
             Main Electrical Disconnects
           </h2>
@@ -133,7 +133,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {data.main_panels.map((p) => (
-                <div key={p.id} className="rounded-lg border border-slate-200 p-3 text-xs">
+                <div key={p.id} className="break-inside-avoid rounded-lg border border-slate-200 p-3 text-xs">
                   <div className="font-semibold">{p.name}</div>
                   <div className="text-[11px] text-slate-600">
                     {p.location || 'Location not specified'} ·{' '}
@@ -146,7 +146,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
         </section>
 
         <section>
-          <h2 className="mb-2 flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-800">
+          <h2 className="mb-2 flex break-after-avoid items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-800">
             <PhoneCall className="h-4 w-4" />
             Emergency Trade Contacts
           </h2>
@@ -155,7 +155,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {data.emergency_vendors.map((v) => (
-                <div key={v.id} className="rounded-lg border border-slate-200 p-3 text-xs">
+                <div key={v.id} className="break-inside-avoid rounded-lg border border-slate-200 p-3 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold">{v.name}</span>
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase text-slate-600">
@@ -175,12 +175,12 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
 
         {data.scope === 'contractor' && data.panels.length > 0 && (
           <section className="space-y-4">
-            <h2 className="border-t border-slate-200 pt-4 text-sm font-bold uppercase tracking-wide text-slate-800">
+            <h2 className="break-after-avoid border-t border-slate-200 pt-4 text-sm font-bold uppercase tracking-wide text-slate-800">
               Active Panel Breaker Directories
             </h2>
             {data.panels.map((panel) => (
-              <div key={panel.id} className="rounded-lg border border-slate-200 overflow-hidden">
-                <div className="bg-slate-100 px-3 py-2 text-xs font-semibold flex flex-wrap justify-between gap-2">
+              <div key={panel.id} className="overflow-hidden rounded-lg border border-slate-200 print:overflow-visible">
+                <div className="flex break-after-avoid flex-wrap justify-between gap-2 bg-slate-100 px-3 py-2 text-xs font-semibold">
                   <span>{panel.name}</span>
                   <span className="font-normal text-slate-600">
                     {panel.location || 'Unspecified'} ·{' '}
@@ -202,7 +202,7 @@ export function PublicShareView({ token, onExit }: PublicShareViewProps) {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {panel.breakers.map((b, i) => (
-                        <tr key={`${panel.id}-${i}`}>
+                        <tr key={`${panel.id}-${i}`} className="break-inside-avoid">
                           <td className="px-3 py-1.5 font-mono">{b.slots_summary || '—'}</td>
                           <td className="px-3 py-1.5 font-medium">
                             {b.label || '(Unlabeled)'}

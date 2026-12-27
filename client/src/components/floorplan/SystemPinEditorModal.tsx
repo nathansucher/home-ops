@@ -46,7 +46,8 @@ export function SystemPinEditorModal({
   onDeleted,
   onClose,
 }: SystemPinEditorModalProps) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [layer, setLayer] = useState<SystemLayer>(pin?.system_layer ?? defaultLayer);
   const [pinType, setPinType] = useState<SystemPinType>(
     pin?.pin_type ?? PIN_TYPES_BY_LAYER[defaultLayer][0]
@@ -171,10 +172,11 @@ export function SystemPinEditorModal({
       <form onSubmit={handleSubmit} className="space-y-3 text-xs">
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-layer`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               System Layer
             </label>
             <select
+              id={`${baseId}-layer`}
               value={layer}
               onChange={(e) => handleLayerChange(e.target.value as SystemLayer)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -187,10 +189,11 @@ export function SystemPinEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-pin-type`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Pin Type
             </label>
             <select
+              id={`${baseId}-pin-type`}
               value={pinType}
               onChange={(e) => setPinType(e.target.value as SystemPinType)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -205,10 +208,11 @@ export function SystemPinEditorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-name`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Name *
           </label>
           <input
+            id={`${baseId}-name`}
             type="text"
             required
             value={name}
@@ -230,10 +234,11 @@ export function SystemPinEditorModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-room`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Room (optional)
             </label>
             <select
+              id={`${baseId}-room`}
               value={roomId}
               onChange={(e) => setRoomId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -247,10 +252,11 @@ export function SystemPinEditorModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-asset`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Asset (optional)
             </label>
             <select
+              id={`${baseId}-asset`}
               value={assetId}
               onChange={(e) => setAssetId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -266,10 +272,11 @@ export function SystemPinEditorModal({
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-notes`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Notes / Shutoff Instructions
           </label>
           <textarea
+            id={`${baseId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

@@ -27,7 +27,8 @@ const CATEGORIES = Object.keys(ASSET_CATEGORY_LABELS) as AssetCategory[];
 const STATUSES = Object.keys(ASSET_STATUS_LABELS) as AssetStatus[];
 
 export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalProps) {
-  const titleId = useId();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [name, setName] = useState(asset?.name ?? '');
   const [category, setCategory] = useState<AssetCategory>(asset?.category ?? 'appliance');
   const [status, setStatus] = useState<AssetStatus>(asset?.status ?? 'active');
@@ -166,10 +167,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="sm:col-span-2">
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-name`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Name *
             </label>
             <input
+              id={`${baseId}-name`}
               type="text"
               required
               maxLength={200}
@@ -180,10 +182,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-status`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Status
             </label>
             <select
+              id={`${baseId}-status`}
               value={status}
               onChange={(e) => setStatus(e.target.value as AssetStatus)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -199,10 +202,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-category`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Category
             </label>
             <select
+              id={`${baseId}-category`}
               value={category}
               onChange={(e) => setCategory(e.target.value as AssetCategory)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -215,10 +219,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-manufacturer`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Manufacturer
             </label>
             <input
+              id={`${baseId}-manufacturer`}
               type="text"
               value={manufacturer}
               onChange={(e) => setManufacturer(e.target.value)}
@@ -226,10 +231,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-model`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Model #
             </label>
             <input
+              id={`${baseId}-model`}
               type="text"
               value={modelNumber}
               onChange={(e) => setModelNumber(e.target.value)}
@@ -240,10 +246,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-serial`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Serial #
             </label>
             <input
+              id={`${baseId}-serial`}
               type="text"
               value={serialNumber}
               onChange={(e) => setSerialNumber(e.target.value)}
@@ -251,10 +258,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-price`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Purchase Price (USD)
             </label>
             <input
+              id={`${baseId}-price`}
               type="text"
               inputMode="decimal"
               value={purchasePrice}
@@ -264,10 +272,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-lifespan`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Expected Lifespan (yrs)
             </label>
             <input
+              id={`${baseId}-lifespan`}
               type="number"
               min={1}
               max={200}
@@ -281,10 +290,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-purchase-date`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Purchase Date
             </label>
             <input
+              id={`${baseId}-purchase-date`}
               type="date"
               value={purchaseDate}
               onChange={(e) => setPurchaseDate(e.target.value)}
@@ -292,10 +302,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-install-date`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Install Date
             </label>
             <input
+              id={`${baseId}-install-date`}
               type="date"
               value={installDate}
               onChange={(e) => setInstallDate(e.target.value)}
@@ -303,10 +314,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-warranty-date`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Warranty Expires
             </label>
             <input
+              id={`${baseId}-warranty-date`}
               type="date"
               value={warrantyDate}
               onChange={(e) => setWarrantyDate(e.target.value)}
@@ -317,10 +329,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-floor`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Floor
             </label>
             <select
+              id={`${baseId}-floor`}
               value={floorId}
               onChange={(e) => {
                 setFloorId(e.target.value);
@@ -338,10 +351,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
             </select>
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor={`${baseId}-panel`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
               Linked Electrical Panel
             </label>
             <select
+              id={`${baseId}-panel`}
               value={panelId}
               onChange={(e) => setPanelId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -357,10 +371,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
           {floorId && (
             <>
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-room`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Linked Room
                 </label>
                 <select
+                  id={`${baseId}-room`}
                   value={roomId}
                   onChange={(e) => {
                     const nextRoom = e.target.value;
@@ -383,10 +398,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${baseId}-fixture`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Linked Fixture
                 </label>
                 <select
+                  id={`${baseId}-fixture`}
                   value={fixtureId}
                   onChange={(e) => setFixtureId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
@@ -406,10 +422,11 @@ export function AssetEditorModal({ asset, onSaved, onClose }: AssetEditorModalPr
         </div>
 
         <div>
-          <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${baseId}-notes`} className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
             Notes
           </label>
           <textarea
+            id={`${baseId}-notes`}
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

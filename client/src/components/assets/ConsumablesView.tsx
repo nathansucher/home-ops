@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
@@ -19,6 +19,9 @@ import { ConsumableEditorModal } from './ConsumableEditorModal';
 
 interface ConsumablesViewProps {
   readOnly?: boolean;
+  initialConsumableId?: string | null;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
   onOpenAsset?: (assetId: string) => void;
   onOpenMaintenance?: (taskId: string) => void;
 }
@@ -36,6 +39,9 @@ function safeHttpUrl(url: string): string | null {
 
 export function ConsumablesView({
   readOnly = false,
+  initialConsumableId = null,
+  jumpNonce = null,
+  onJumpConsumed,
   onOpenAsset,
   onOpenMaintenance,
 }: ConsumablesViewProps) {
@@ -44,10 +50,18 @@ export function ConsumablesView({
   const [error, setError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [editorItem, setEditorItem] = useState<Consumable | null | 'create'>(null);
   const [adjustingIds, setAdjustingIds] = useState<Set<string>>(() => new Set());
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const pendingScrollIdRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const loadedUnfilteredRef = useRef(false);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    const isUnfiltered = categoryFilter === '' && !lowStockOnly;
+    loadedUnfilteredRef.current = false;
     setLoading(true);
     setError(null);
     try {
@@ -55,17 +69,50 @@ export function ConsumablesView({
         category: categoryFilter || undefined,
         low_stock: lowStockOnly || undefined,
       });
+      if (seq !== requestSeqRef.current) return;
+      loadedUnfilteredRef.current = isUnfiltered;
       setItems(list);
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load consumables.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [categoryFilter, lowStockOnly]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (initialConsumableId && jumpNonce != null) {
+      const filtersAlreadyClear = categoryFilter === '' && !lowStockOnly;
+      setCategoryFilter('');
+      setLowStockOnly(false);
+      setHighlightedId(initialConsumableId);
+      const existingEl = itemRefs.current.get(initialConsumableId);
+      if (filtersAlreadyClear && !loading && existingEl) {
+        existingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pendingScrollIdRef.current = null;
+      } else {
+        pendingScrollIdRef.current = initialConsumableId;
+      }
+      onJumpConsumed?.(jumpNonce);
+    }
+  }, [initialConsumableId, jumpNonce, onJumpConsumed, categoryFilter, lowStockOnly, loading]);
+
+  useEffect(() => {
+    if (loading || !pendingScrollIdRef.current) return;
+    const el = itemRefs.current.get(pendingScrollIdRef.current);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pendingScrollIdRef.current = null;
+    } else if (loadedUnfilteredRef.current) {
+      pendingScrollIdRef.current = null;
+    }
+  }, [loading, items, categoryFilter, lowStockOnly]);
 
   async function handleAdjust(item: Consumable, delta: number) {
     if (adjustingIds.has(item.id)) return;
@@ -158,10 +205,16 @@ export function ConsumablesView({
             return (
               <div
                 key={item.id}
+                ref={(el) => {
+                  if (el) itemRefs.current.set(item.id, el);
+                  else itemRefs.current.delete(item.id);
+                }}
                 className={`rounded-2xl border bg-white p-4 text-xs dark:bg-slate-900 ${
-                  item.is_low_stock
-                    ? 'border-red-500/40'
-                    : 'border-slate-200 dark:border-slate-800'
+                  highlightedId === item.id
+                    ? 'border-amber-500 ring-2 ring-amber-500/40'
+                    : item.is_low_stock
+                      ? 'border-red-500/40'
+                      : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -282,7 +335,11 @@ export function ConsumablesView({
             setEditorItem(null);
             void load();
           }}
-          onDeleted={() => {
+          onDeleted={(id) => {
+            setHighlightedId((prev) => (prev === id ? null : prev));
+            if (pendingScrollIdRef.current === id) {
+              pendingScrollIdRef.current = null;
+            }
             setEditorItem(null);
             void load();
           }}

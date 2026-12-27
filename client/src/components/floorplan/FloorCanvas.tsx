@@ -1054,7 +1054,7 @@ export function FloorCanvas({
                       }
                     }}
                     onDoubleClick={(e) => {
-                      if (toolMode !== 'select' || isPanActive) return;
+                      if (readOnly || toolMode !== 'select' || isPanActive) return;
                       e.stopPropagation();
                       onEditRoom(room);
                     }}
@@ -1098,7 +1098,7 @@ export function FloorCanvas({
                       }
                     }}
                     onDoubleClick={(e) => {
-                      if (toolMode !== 'select' || isPanActive) return;
+                      if (readOnly || toolMode !== 'select' || isPanActive) return;
                       e.stopPropagation();
                       onEditRoom(room);
                     }}
@@ -1322,7 +1322,7 @@ export function FloorCanvas({
                   }
                 }}
                 onDoubleClick={(e) => {
-                  if (toolMode !== 'select' || isPanActive) return;
+                  if (readOnly || toolMode !== 'select' || isPanActive) return;
                   e.stopPropagation();
                   onEditFixture(fix);
                 }}

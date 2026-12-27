@@ -1,4 +1,4 @@
-# Home Ops (Home Breaker Panel) v2.0.0
+# Home Ops (Home Breaker Panel) v2.0.1
 
 Self-hosted home operations, electrical panel, maintenance, project, and asset platform running in a single lightweight Docker container with SQLite persistence.
 
@@ -47,7 +47,7 @@ docker compose pull && docker compose up -d
 
 Then open `http://localhost:8080` (configure your admin login on first visit, or set `APP_USERNAME` and `APP_PASSWORD` above).
 
-- **Persistence & Backups**: All data (`breaker-panel.db` and `uploads/`) is stored in `./data`. Admins can also export/import full ZIP backups from **Backup & Restore** in the top bar.
+- **Persistence & Backups**: All data (`breaker-panel.db` and `uploads/`) is stored in `./data`. Admins can also export/import full ZIP backups from **Backup & Restore** in the top bar (backups cover household records, documents, and uploaded images; login credentials, household user accounts, share links, and notification channels remain instance-local and are preserved on restore).
 - **Updating**: Run `docker compose pull && docker compose up -d`.
 - **Building from source**: If you cloned the repository, run `docker compose up -d --build`.
 
@@ -69,11 +69,11 @@ Then open `http://localhost:8080` (configure your admin login on first visit, or
 
 - Healthcheck (used by Docker `HEALTHCHECK`):
   ```bash
-  home-breaker-panel --healthcheck
+  home-ops --healthcheck
   ```
 - Reset a local owner or household user password directly against SQLite (reads password from stdin):
   ```bash
-  printf '%s\n' '<new_password>' | docker compose exec -T home-ops home-breaker-panel reset-password <username> --password-stdin
+  printf '%s\n' '<new_password>' | docker compose exec -T home-ops home-ops reset-password <username> --password-stdin
   ```
 
 ## Local Development

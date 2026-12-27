@@ -85,6 +85,18 @@ struct TimelineProjectRow {
 }
 
 #[derive(Debug, FromRow)]
+struct TimelineProjectExpenseRow {
+    id: String,
+    project_id: String,
+    project_title: String,
+    title: String,
+    vendor: String,
+    amount_cents: i64,
+    incurred_date: Option<String>,
+    created_at: String,
+}
+
+#[derive(Debug, FromRow)]
 struct TimelineUpgradeRow {
     id: String,
     name: String,
@@ -610,6 +622,48 @@ pub async fn get_timeline(
                 target_id: r.id,
             });
         }
+
+        // Include purchased/ordered expenses for active projects without duplicating completed project summaries.
+        let expense_rows = sqlx::query_as::<_, TimelineProjectExpenseRow>(
+            r#"
+            SELECT pe.id, pe.project_id, p.title AS project_title,
+                   pe.title, pe.vendor, pe.amount_cents, pe.incurred_date, pe.created_at
+            FROM project_expenses pe
+            JOIN projects p ON p.id = pe.project_id
+            WHERE p.status NOT IN ('completed', 'cancelled')
+              AND pe.status IN ('purchased', 'ordered')
+              AND (?1 IS NULL OR substr(COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.created_at), 1, 4) = ?1)
+            ORDER BY COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.created_at) DESC
+            LIMIT 200
+            "#,
+        )
+        .bind(year_filter.as_deref())
+        .fetch_all(&state.pool)
+        .await?;
+        for r in expense_rows {
+            let date = date_prefix_10(
+                non_empty_trimmed(r.incurred_date.as_deref()).unwrap_or(&r.created_at),
+            );
+            let sub = if r.vendor.trim().is_empty() {
+                format!("Project expense · {}", r.project_title)
+            } else {
+                format!("Project expense · {} · {}", r.project_title, r.vendor.trim())
+            };
+            events.push(TimelineEventDto {
+                id: format!("proj-exp-{}", r.id),
+                event_type: "project".to_string(),
+                date,
+                title: r.title,
+                subtitle: sub,
+                cost_cents: if r.amount_cents > 0 {
+                    Some(r.amount_cents)
+                } else {
+                    None
+                },
+                target_kind: "project".to_string(),
+                target_id: r.project_id,
+            });
+        }
     }
 
     if event_type_filter.as_deref().is_none_or(|t| t == "upgrade") {
@@ -662,14 +716,20 @@ pub async fn get_timeline(
         .fetch_all(&state.pool)
         .await?;
         for r in rows {
-            let date = non_empty_trimmed(r.install_date.as_deref())
-                .or(non_empty_trimmed(r.purchase_date.as_deref()))
-                .map(date_prefix_10)
-                .unwrap_or_default();
+            let installed = non_empty_trimmed(r.install_date.as_deref());
+            let (action_label, date) = match installed {
+                Some(d) => ("Asset installed", date_prefix_10(d)),
+                None => (
+                    "Asset purchased",
+                    non_empty_trimmed(r.purchase_date.as_deref())
+                        .map(date_prefix_10)
+                        .unwrap_or_default(),
+                ),
+            };
             let sub = if r.manufacturer.trim().is_empty() {
-                format!("Asset installed · {}", r.category)
+                format!("{action_label} · {}", r.category)
             } else {
-                format!("Asset installed · {} · {}", r.category, r.manufacturer)
+                format!("{action_label} · {} · {}", r.category, r.manufacturer)
             };
             events.push(TimelineEventDto {
                 id: format!("asset-{}", r.id),

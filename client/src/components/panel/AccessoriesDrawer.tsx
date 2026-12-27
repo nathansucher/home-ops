@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2, HelpCircle, Plus, ShieldAlert, Trash2, Wrench } from 'lucide-react';
 import { createAccessory, deleteAccessory, updateAccessory } from '../../api/panels';
 import { ApiError } from '../../api/client';
@@ -25,6 +25,7 @@ export function AccessoriesDrawer({
   readOnly = false,
   highlightedAccessoryId = null,
 }: AccessoriesDrawerProps) {
+  const formId = useId();
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [editing, setEditing] = useState<PanelAccessory | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -254,8 +255,9 @@ export function AccessoriesDrawer({
 
           <div className="grid gap-2.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Type</label>
+              <label htmlFor={`${formId}-type`} className="mb-1 block text-[11px] font-medium">Type</label>
               <select
+                id={`${formId}-type`}
                 value={accessoryType}
                 onChange={(e) => setAccessoryType(e.target.value as AccessoryType)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -268,8 +270,9 @@ export function AccessoriesDrawer({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Name</label>
+              <label htmlFor={`${formId}-name`} className="mb-1 block text-[11px] font-medium">Name</label>
               <input
+                id={`${formId}-name`}
                 type="text"
                 required
                 value={name}
@@ -282,8 +285,9 @@ export function AccessoriesDrawer({
 
           <div className="grid gap-2.5 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Manufacturer</label>
+              <label htmlFor={`${formId}-manufacturer`} className="mb-1 block text-[11px] font-medium">Manufacturer</label>
               <input
+                id={`${formId}-manufacturer`}
                 type="text"
                 value={manufacturer}
                 onChange={(e) => setManufacturer(e.target.value)}
@@ -291,8 +295,9 @@ export function AccessoriesDrawer({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Model #</label>
+              <label htmlFor={`${formId}-model`} className="mb-1 block text-[11px] font-medium">Model #</label>
               <input
+                id={`${formId}-model`}
                 type="text"
                 value={modelNumber}
                 onChange={(e) => setModelNumber(e.target.value)}
@@ -300,8 +305,9 @@ export function AccessoriesDrawer({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Fed by Breaker</label>
+              <label htmlFor={`${formId}-breaker`} className="mb-1 block text-[11px] font-medium">Fed by Breaker</label>
               <select
+                id={`${formId}-breaker`}
                 value={breakerId}
                 onChange={(e) => setBreakerId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -319,10 +325,11 @@ export function AccessoriesDrawer({
 
           <div className="grid gap-2.5 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] font-medium">
+              <label htmlFor={`${formId}-health`} className="mb-1 block text-[11px] font-medium">
                 Health / SPD LED Status
               </label>
               <select
+                id={`${formId}-health`}
                 value={healthStatus}
                 onChange={(e) => setHealthStatus(e.target.value as HealthStatus)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -333,8 +340,9 @@ export function AccessoriesDrawer({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Install Date</label>
+              <label htmlFor={`${formId}-install-date`} className="mb-1 block text-[11px] font-medium">Install Date</label>
               <input
+                id={`${formId}-install-date`}
                 type="date"
                 value={installDate}
                 onChange={(e) => setInstallDate(e.target.value)}
@@ -342,8 +350,9 @@ export function AccessoriesDrawer({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium">Last Inspected</label>
+              <label htmlFor={`${formId}-inspected-date`} className="mb-1 block text-[11px] font-medium">Last Inspected</label>
               <input
+                id={`${formId}-inspected-date`}
                 type="date"
                 value={lastInspectedDate}
                 onChange={(e) => setLastInspectedDate(e.target.value)}
@@ -353,8 +362,9 @@ export function AccessoriesDrawer({
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] font-medium">Notes</label>
+            <label htmlFor={`${formId}-notes`} className="mb-1 block text-[11px] font-medium">Notes</label>
             <textarea
+              id={`${formId}-notes`}
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
