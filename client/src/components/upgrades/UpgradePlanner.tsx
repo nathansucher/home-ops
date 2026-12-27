@@ -246,7 +246,7 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
   const persistMeta = useCallback(
     (nextChecklist: NecChecklist, nextNotes: string): Promise<boolean> => {
       const current = detailRef.current;
-      if (!current) return Promise.resolve(true);
+      if (!current || readOnly) return Promise.resolve(true);
 
       const targetId = current.id;
       const seq = ++metaSaveSeqRef.current;
@@ -296,7 +296,7 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
 
       return tracked;
     },
-    [enqueueUpgradeMutation]
+    [enqueueUpgradeMutation, readOnly]
   );
 
   const flushPendingChanges = useCallback(async (): Promise<boolean> => {
@@ -306,7 +306,8 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
     }
 
     const latest = detailRef.current;
-    const locked = latest?.status === 'completed' || latest?.status === 'cancelled';
+    const locked =
+      readOnly || latest?.status === 'completed' || latest?.status === 'cancelled';
     if (latest && !locked) {
       const latestPersisted = parseChecklist(latest.checklist_json);
       if (
@@ -323,7 +324,7 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
       if (!ok) return false;
     }
     return true;
-  }, [persistMeta]);
+  }, [persistMeta, readOnly]);
 
   async function selectUpgrade(id: string) {
     if (id === selectedId) return;
@@ -834,7 +835,7 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
               Cutover Sheet
             </button>
 
-            {detail.status === 'completed' && detail.has_revert_snapshot ? (
+            {!readOnly && detail.status === 'completed' && detail.has_revert_snapshot ? (
               <button
                 type="button"
                 onClick={() => handleOpenCutoverModal('revert')}
@@ -855,7 +856,7 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
               </button>
             ) : null}
 
-            {detail.status !== 'completed' && !confirmDeleteUpgrade && (
+            {!readOnly && detail.status !== 'completed' && !confirmDeleteUpgrade && (
               <button
                 type="button"
                 disabled={deletingUpgrade || flushingBeforeOpen || autoMapping}
@@ -871,7 +872,7 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
         )}
       </div>
 
-      {confirmDeleteUpgrade && detail && detail.status !== 'completed' && (
+      {!readOnly && confirmDeleteUpgrade && detail && detail.status !== 'completed' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-600 dark:text-red-300">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -914,17 +915,19 @@ export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradeP
           <p className="mx-auto mb-5 max-w-md text-xs text-slate-600 dark:text-slate-400">
             Plan a swap from an existing panel (like a Bulldog Pushmatic split-bus) to a modern 200A load center—with side-by-side mapping, BOM, cutover sheet, and atomic fixture remapping.
           </p>
-          <button
-            type="button"
-            disabled={activePanels.length === 0}
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-          >
-            <Plus className="h-4 w-4" />
-            {activePanels.length === 0
-              ? 'Create an Active Panel First'
-              : 'Plan First Panel Upgrade'}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={activePanels.length === 0}
+              onClick={() => setShowCreateModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              {activePanels.length === 0
+                ? 'Create an Active Panel First'
+                : 'Plan First Panel Upgrade'}
+            </button>
+          )}
         </div>
       ) : (
         <>

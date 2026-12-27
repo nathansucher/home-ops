@@ -609,6 +609,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'electrical' && electricalTab === 'trace' && (
           <SplitTraceView
             key={`trace-${refreshNonce}`}
+            readOnly={isViewer}
             initialPanelId={panelJump?.panelId ?? null}
             initialBreakerId={panelJump?.breakerId ?? null}
             initialFloorId={floorJump?.floorId ?? null}

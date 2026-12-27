@@ -496,14 +496,16 @@ export function FloorsView({
           <p className="mx-auto mb-5 max-w-md text-xs text-slate-600 dark:text-slate-400">
             Add your Basement, 1st Floor, or Garage to draw rooms, optionally upload a blueprint image, and map every outlet, light, and panel location.
           </p>
-          <button
-            type="button"
-            onClick={() => setShowFloorModal('create')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            <Plus className="h-4 w-4" />
-            Create First Floor
-          </button>
+          {!forceReadOnly && (
+            <button
+              type="button"
+              onClick={() => setShowFloorModal('create')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Plus className="h-4 w-4" />
+              Create First Floor
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -547,20 +549,22 @@ export function FloorsView({
                 );
               })}
 
-              <button
-                type="button"
-                aria-pressed={stickyTool}
-                onClick={() => setStickyTool((v) => !v)}
-                title="Keep Draw Room, L/Poly Room, or Place Pin active after each placement"
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                  stickyTool
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Repeat className="h-3.5 w-3.5" />
-                Keep Tool
-              </button>
+              {!forceReadOnly && (
+                <button
+                  type="button"
+                  aria-pressed={stickyTool}
+                  onClick={() => setStickyTool((v) => !v)}
+                  title="Keep Draw Room, L/Poly Room, or Place Pin active after each placement"
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                    stickyTool
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  Keep Tool
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -586,18 +590,20 @@ export function FloorsView({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => setMovePinsWithRoom((v) => !v)}
-                className={`min-h-[34px] rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  movePinsWithRoom
-                    ? 'border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                    : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-400'
-                }`}
-                title="Move contained fixture pins when dragging a room"
-              >
-                Sync Pins
-              </button>
+              {!forceReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => setMovePinsWithRoom((v) => !v)}
+                  className={`min-h-[34px] rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                    movePinsWithRoom
+                      ? 'border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                      : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-400'
+                  }`}
+                  title="Move contained fixture pins when dragging a room"
+                >
+                  Sync Pins
+                </button>
+              )}
 
               <button
                 type="button"
@@ -778,14 +784,18 @@ export function FloorsView({
               setSelectedRoomId(r?.id ?? null);
               if (r) setSelectedSystemPinId(null);
             }}
-            onEditRoom={setEditingRoom}
+            onEditRoom={(r) => {
+              if (!forceReadOnly) setEditingRoom(r);
+            }}
             onSelectFixture={(f) => {
               setSelectedFixtureId(f?.id ?? null);
               if (f) setSelectedSystemPinId(null);
             }}
-            onEditFixture={(f) =>
-              setFixtureModal({ fixture: f, pos: { x: f.x, y: f.y } })
-            }
+            onEditFixture={(f) => {
+              if (!forceReadOnly) {
+                setFixtureModal({ fixture: f, pos: { x: f.x, y: f.y } });
+              }
+            }}
             onSelectSystemPin={(p) => {
               setSelectedSystemPinId(p?.id ?? null);
               if (p) {
@@ -793,8 +803,13 @@ export function FloorsView({
                 setSelectedRoomId(null);
               }
             }}
-            onEditSystemPin={(p) => setSystemPinModal({ pin: p, pos: { x: p.x, y: p.y } })}
+            onEditSystemPin={(p) => {
+              if (!forceReadOnly) {
+                setSystemPinModal({ pin: p, pos: { x: p.x, y: p.y } });
+              }
+            }}
             onPlaceSystemPin={(x, y) => {
+              if (forceReadOnly) return;
               if (!stickyTool) setToolMode('select');
               setSystemPinModal({ pin: null, pos: { x, y } });
             }}
@@ -803,6 +818,7 @@ export function FloorsView({
             onCreatePolygonRoom={handleCreatePolygonRoom}
             onMoveResizeRoom={handleMoveResizeRoom}
             onPlacePin={(x, y) => {
+              if (forceReadOnly) return;
               if (!stickyTool) {
                 setToolMode('select');
               }
@@ -836,7 +852,9 @@ export function FloorsView({
                     </span>
                   ) : selectedFixture.fixture_type !== 'panel_location' ? (
                     <span className="font-medium text-amber-700 dark:text-amber-400">
-                      Unassigned — click Edit Pin or double-click pin to link to a breaker
+                      {forceReadOnly
+                        ? 'Unassigned'
+                        : 'Unassigned — click Edit Pin or double-click pin to link to a breaker'}
                     </span>
                   ) : null}
 
@@ -888,19 +906,21 @@ export function FloorsView({
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFixtureModal({
-                      fixture: selectedFixture,
-                      pos: { x: selectedFixture.x, y: selectedFixture.y },
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Edit Pin
-                </button>
+                {!forceReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFixtureModal({
+                        fixture: selectedFixture,
+                        pos: { x: selectedFixture.x, y: selectedFixture.y },
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Pin
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1048,9 +1068,11 @@ export function FloorsView({
                         ? 'Place Pin: click anywhere on the canvas to add a fixture.'
                         : toolMode === 'place_system_pin'
                           ? 'System Pin: click anywhere on the canvas to add a plumbing, HVAC/gas, network, or safety marker.'
-                          : 'Tip: Click any room or fixture pin to inspect and edit, or double-click to open its editor. Hold Space + Drag to pan, Ctrl/Cmd + Scroll to zoom.'}
+                          : effectiveReadOnly
+                            ? 'Tip: Click any room or fixture pin to inspect. Hold Space + Drag to pan, Ctrl/Cmd + Scroll to zoom.'
+                            : 'Tip: Click any room or fixture pin to inspect and edit, or double-click to open its editor. Hold Space + Drag to pan, Ctrl/Cmd + Scroll to zoom.'}
               </span>
-              {stickyTool && (
+              {!forceReadOnly && stickyTool && (
                 <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                   Keep Tool active
                 </span>
