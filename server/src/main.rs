@@ -243,7 +243,7 @@ fn harden_data_permissions(config: &Config) {
 }
 
 const RESET_PASSWORD_USAGE: &str =
-    "Usage: home-breaker-panel reset-password <username> [--password-stdin] [--create]";
+    "Usage: home-ops reset-password <username> [--password-stdin] [--create]";
 
 #[derive(Debug, PartialEq, Eq)]
 struct ResetPasswordArgs<'a> {

@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-27
+
+### Added
+
+- Overloaded electrical circuits count and list on `GET /api/overview` and in the Overview dashboard, linking directly to the affected breaker (#69, #76).
+- Document metadata editing modal (`PUT /api/documents/{id}`) in the Document Vault (#69, #76).
+- Global search hit jumping for Documents, Vendors, and Consumables with automatic filter clearing, highlighting, and scrolling into view (#70, #77).
+
+### Changed
+
+- SQLite now uses `temp_store = MEMORY`, and `docker-compose.yml` mounts a 64 MB `noexec,nosuid,nodev` `tmpfs` at `/tmp` (#66, #73).
+- Backup `.zip` export and import now stream through temp files with RAII cleanup and startup orphan sweeping, using a dedicated 180s timeout separate from the 30s default API timeout (#66, #73).
+- Renamed backup filenames to `home-ops-backup.zip` and `home-ops-backup.json`, and documented that instance-local user accounts, share links, and notification channels are excluded from backups (#66, #73).
+- `Config::from_env()` now surfaces explicit errors for invalid `APP_PASSWORD_FILE` or non-UTF-8 env vars, and `reset-password` validates flags strictly without echoing `=value` secrets (#67, #74).
+- Installed the Docker image binary at `/usr/local/bin/home-ops` (used by `ENTRYPOINT`, `HEALTHCHECK`, and CLI usage/docs) with a `/usr/local/bin/home-breaker-panel` compatibility symlink.
+
+### Fixed
+
+- Enforced read-only viewer gating across Floor Canvas, Floors, Split Trace, Project Detail, Upgrade Planner, and Panels views, and fixed the archived-panel banner condition (#65, #72).
+- Resolved header overlap and overflow at `768px`–`899px` viewports, formatted source panel specs and omitted `STANDARD` protection labels on cutover sheets, and prevented dual floor/system-pin inspector collisions (#68, #75).
+- Fixed `Purchased` vs `Installed` date labels on assets and timeline, and included active-project purchased/ordered expenses in the Home Timeline without duplicating completed project summaries (#69, #76).
+- Added a nested-dialog `Tab`/`Shift+Tab` focus trap in `Modal`, bound `htmlFor`/`id` labels across all form components, disabled the Admin Settings close button while busy, added `#pin=` deep-link error alerts and race guards, improved print pagination/padding and dark-mode print contrast, and applied Light Mode styling to loading/error/login/setup screens (#70, #77).
+
+### Security
+
+- Hardened notification SSRF filtering to block loopback, unspecified, cloud metadata, Azure WireServer, NAT64, and IPv4-translated ranges while preserving RFC1918 LAN delivery; added `.no_proxy()`, send-time URL re-validation, typed `BlockedAddressError`, sanitized reqwest/HTTP errors (no URL or token leakage), digest error recording, 1-hour error backoff, and clearing status/error fields on destination or credential changes (#64, #71).
+
 ## [2.0.0] - 2026-12-24
 
 ### Added
