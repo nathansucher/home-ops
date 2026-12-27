@@ -506,6 +506,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
               setAssetTab('consumables');
             }}
             onOpenPanel={(panelId, accessoryId = null) => openPanel(panelId, null, accessoryId)}
+            onOpenBreaker={(panelId, breakerId) => openPanel(panelId, breakerId, null)}
             onOpenElectrical={() => {
               setActiveSection('electrical');
               setElectricalTab('panels');
