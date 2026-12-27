@@ -782,14 +782,20 @@ export function FloorsView({
             selectedSystemPinId={selectedSystemPinId}
             onSelectRoom={(r) => {
               setSelectedRoomId(r?.id ?? null);
-              if (r) setSelectedSystemPinId(null);
+              if (r) {
+                setSelectedFixtureId(null);
+                setSelectedSystemPinId(null);
+              }
             }}
             onEditRoom={(r) => {
               if (!forceReadOnly) setEditingRoom(r);
             }}
             onSelectFixture={(f) => {
               setSelectedFixtureId(f?.id ?? null);
-              if (f) setSelectedSystemPinId(null);
+              if (f) {
+                setSelectedRoomId(null);
+                setSelectedSystemPinId(null);
+              }
             }}
             onEditFixture={(f) => {
               if (!forceReadOnly) {
@@ -828,7 +834,7 @@ export function FloorsView({
           />
 
           {/* Selection Inspector Bar */}
-          {selectedFixture && (
+          {selectedFixture && !selectedSystemPin && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1086,7 +1092,13 @@ export function FloorsView({
         <FloorEditorModal
           floor={showFloorModal === 'edit' ? detail : null}
           onSaved={(saved) => {
+            const switchingFloor = showFloorModal === 'create' || saved.id !== selectedId;
             setShowFloorModal(null);
+            if (switchingFloor) {
+              setSelectedRoomId(null);
+              setSelectedFixtureId(null);
+              setSelectedSystemPinId(null);
+            }
             refreshAll(saved.id);
           }}
           onBackgroundChanged={(updated) => {
@@ -1106,6 +1118,9 @@ export function FloorsView({
           }}
           onDeleted={() => {
             setShowFloorModal(null);
+            setSelectedRoomId(null);
+            setSelectedFixtureId(null);
+            setSelectedSystemPinId(null);
             refreshAll(null);
           }}
           onClose={() => setShowFloorModal(null)}
@@ -1138,8 +1153,11 @@ export function FloorsView({
               : null
           }
           initialPos={fixtureModal.pos}
-          onSaved={() => {
+          onSaved={(savedId) => {
             setFixtureModal(null);
+            setSelectedRoomId(null);
+            setSelectedSystemPinId(null);
+            setSelectedFixtureId(savedId);
             refreshAll(detail.id);
           }}
           onAccessoriesChanged={() => {
@@ -1162,6 +1180,8 @@ export function FloorsView({
           defaultPos={systemPinModal.pos}
           onSaved={(saved) => {
             setSystemPinModal(null);
+            setSelectedFixtureId(null);
+            setSelectedRoomId(null);
             setSelectedSystemPinId(saved.id);
             void refreshAll(detail.id);
           }}
