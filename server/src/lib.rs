@@ -57,6 +57,7 @@ impl AppState {
         window: Duration,
     ) -> Self {
         let http_client = reqwest::Client::builder()
+            .no_proxy()
             .dns_resolver(Arc::new(crate::domain::notifications::SafeDnsResolver))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))

@@ -258,13 +258,25 @@ pub async fn update_channel(
 
     let endpoint_url = validate_channel_payload(&payload, &next_token, &next_user_key)?;
 
+    let credentials_changed = !payload.auth_token.trim().is_empty()
+        || payload.clear_auth_token
+        || !payload.user_key.trim().is_empty()
+        || payload.clear_user_key;
+
+    let (next_last_status, next_last_error) = if destination_changed || credentials_changed {
+        ("", "")
+    } else {
+        (existing.last_status.as_str(), existing.last_error.as_str())
+    };
+
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         r#"
         UPDATE notification_channels
         SET name = ?, channel_type = ?, endpoint_url = ?, auth_token = ?, user_key = ?,
             is_enabled = ?, notify_overdue = ?, notify_due_soon_days = ?, notify_warranty_days = ?,
-            notify_low_stock = ?, digest_interval_hours = ?, updated_at = ?
+            notify_low_stock = ?, digest_interval_hours = ?, last_status = ?, last_error = ?,
+            updated_at = ?
         WHERE id = ?
         "#,
     )
@@ -279,6 +291,8 @@ pub async fn update_channel(
     .bind(payload.notify_warranty_days)
     .bind(if payload.notify_low_stock { 1i64 } else { 0i64 })
     .bind(payload.digest_interval_hours)
+    .bind(next_last_status)
+    .bind(next_last_error)
     .bind(&now)
     .bind(&id)
     .execute(&state.pool)

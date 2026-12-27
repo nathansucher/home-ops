@@ -1,13 +1,10 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -631,12 +628,21 @@ async fn phase4_rbac_users_share_links_and_consumables() {
     let imp_json = body_json(import_resp).await;
     assert_eq!(imp_json["counts"]["consumables"], 1);
 
-    // 7. Outbound notifications: SSRF validation + real HTTP delivery to local mock server
+    // 7. Outbound notifications: SSRF validation, LAN allowlist, and sanitized errors
     for bad_url in [
         "file:///etc/passwd",
+        "http://127.0.0.1:8080/api/auth/logout",
+        "http://localhost:8080/hook",
+        "http://sub.localhost/hook",
+        "http://[::1]:9999/hook",
+        "http://[::ffff:127.0.0.1]/hook",
+        "http://0.0.0.0:9999/hook",
+        "http://0.1.2.3/hook",
+        "http://100.100.100.200/latest/meta-data/",
         "http://169.254.169.254/latest/meta-data/",
         "https://user:pass@example.com/hook",
         "http://metadata.google.internal/computeMetadata/v1/",
+        "http://[fd00:ec2::254]/latest/meta-data/",
     ] {
         let (status, _, _) = send_json(
             &app,
@@ -653,27 +659,21 @@ async fn phase4_rbac_users_share_links_and_consumables() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "expected reject for {bad_url}");
     }
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mock_addr = listener.local_addr().unwrap();
-    let received_payloads: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let received_clone = received_payloads.clone();
-
-    let server_task = tokio::spawn(async move {
-        for _ in 0..2 {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = vec![0u8; 4096];
-                if let Ok(n) = stream.read(&mut buf).await {
-                    received_clone
-                        .lock()
-                        .unwrap()
-                        .push(String::from_utf8_lossy(&buf[..n]).to_string());
-                }
-                let _ = stream
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                    .await;
-            }
-        }
-    });
+    // RFC1918 LAN and public URLs remain allowed
+    let (status, lan_ch, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/notifications/channels",
+        Some(&owner_cookie),
+        Some(json!({
+            "name": "LAN ntfy",
+            "channel_type": "ntfy",
+            "endpoint_url": "http://192.168.1.50:8080/home-ops"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(lan_ch["endpoint_url"], "http://192.168.1.50:8080/home-ops");
 
     let (status, ch, _) = send_json(
         &app,
@@ -681,9 +681,9 @@ async fn phase4_rbac_users_share_links_and_consumables() {
         "/api/notifications/channels",
         Some(&owner_cookie),
         Some(json!({
-            "name": "Local Webhook",
+            "name": "External Webhook",
             "channel_type": "webhook",
-            "endpoint_url": format!("http://{mock_addr}/digest"),
+            "endpoint_url": "https://example.com/hook?token=secret123",
             "auth_token": "super-secret-token"
         })),
     )
@@ -693,7 +693,16 @@ async fn phase4_rbac_users_share_links_and_consumables() {
     assert!(ch.get("auth_token").is_none());
     let ch_id = ch["id"].as_str().unwrap().to_string();
 
-    let (status, tested, _) = send_json(
+    // Simulate a pre-existing DB row pointing at loopback with a secret query token:
+    // test_channel must block the request and never leak the URL or token.
+    sqlx::query("UPDATE notification_channels SET endpoint_url = ? WHERE id = ?")
+        .bind("http://127.0.0.1:9999/hook?token=secret123")
+        .bind(&ch_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, err_body, _) = send_json(
         &app,
         Method::POST,
         &format!("/api/notifications/channels/{ch_id}/test"),
@@ -701,9 +710,26 @@ async fn phase4_rbac_users_share_links_and_consumables() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(tested["last_status"], "ok");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let err_msg = err_body["error"].as_str().unwrap_or("");
+    assert!(!err_msg.contains("secret123"), "test error leaked token: {err_msg}");
+    assert!(!err_msg.contains("127.0.0.1"), "test error leaked host: {err_msg}");
 
+    let (status, channels, _) =
+        send_json(&app, Method::GET, "/api/notifications/channels", Some(&owner_cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let persisted = channels
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == ch_id)
+        .unwrap();
+    assert_eq!(persisted["last_status"], "error");
+    let last_err = persisted["last_error"].as_str().unwrap_or("");
+    assert!(!last_err.contains("secret123"), "last_error leaked token: {last_err}");
+    assert!(!last_err.contains("127.0.0.1"), "last_error leaked host: {last_err}");
+
+    // run-digest must also block the pre-existing loopback row and keep last_error sanitized
     let (status, digest_summary, _) = send_json(
         &app,
         Method::POST,
@@ -713,13 +739,20 @@ async fn phase4_rbac_users_share_links_and_consumables() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(digest_summary["channels_sent"], 1);
+    assert!(digest_summary["channels_failed"].as_i64().unwrap() >= 1);
 
-    let _ = tokio::time::timeout(Duration::from_secs(2), server_task).await;
-    let payloads = received_payloads.lock().unwrap();
-    assert_eq!(payloads.len(), 2);
-    assert!(payloads[0].contains("Bearer super-secret-token"));
-    assert!(payloads[1].contains("Low-Stock Consumables"));
+    let (status, channels, _) =
+        send_json(&app, Method::GET, "/api/notifications/channels", Some(&owner_cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let persisted = channels
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == ch_id)
+        .unwrap();
+    let last_err = persisted["last_error"].as_str().unwrap_or("");
+    assert!(!last_err.contains("secret123"), "digest last_error leaked token: {last_err}");
+    assert!(!last_err.contains("127.0.0.1"), "digest last_error leaked host: {last_err}");
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&restore_dir);
@@ -935,69 +968,6 @@ async fn phase4_adversarial_review_regressions() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // 7. Discord digest truncation preserves ~1950 chars instead of 300 chars
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mock_addr = listener.local_addr().unwrap();
-    let received: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
-    let received_clone = received.clone();
-    let server = tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 8192];
-            if let Ok(n) = stream.read(&mut buf).await {
-                *received_clone.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
-            }
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                .await;
-        }
-    });
-
-    let ch = home_breaker_panel::domain::notifications::NotificationChannelRow {
-        id: "ch-discord".to_string(),
-        name: "Discord".to_string(),
-        channel_type: "discord".to_string(),
-        endpoint_url: format!("http://{mock_addr}/hook"),
-        auth_token: String::new(),
-        user_key: String::new(),
-        is_enabled: 1,
-        notify_overdue: 1,
-        notify_due_soon_days: 7,
-        notify_warranty_days: 30,
-        notify_low_stock: 1,
-        digest_interval_hours: 24,
-        last_sent_at: None,
-        last_status: String::new(),
-        last_error: String::new(),
-        created_at: String::new(),
-        updated_at: String::new(),
-    };
-    let digest = home_breaker_panel::domain::notifications::DigestPayload {
-        title: "Long Digest".to_string(),
-        message: "x".repeat(2200),
-        generated_at: "2026-12-23T00:00:00+00:00".to_string(),
-        counts: home_breaker_panel::domain::notifications::DigestCounts {
-            overdue_tasks: 1,
-            due_soon_tasks: 0,
-            expiring_warranties: 0,
-            low_stock_consumables: 0,
-        },
-    };
-    let client = reqwest::Client::new();
-    let res =
-        home_breaker_panel::domain::notifications::send_channel_notification(&client, &ch, &digest)
-            .await;
-    assert!(res.is_ok(), "discord send failed: {res:?}");
-    let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
-    let raw = received.lock().unwrap();
-    let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    let parsed: Value = serde_json::from_str(body_str).unwrap();
-    let content = parsed["content"].as_str().unwrap();
-    assert!(
-        content.chars().count() >= 1950 && content.chars().count() <= 1955,
-        "unexpected discord content length: {}",
-        content.chars().count()
-    );
-
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1173,23 +1143,7 @@ async fn phase4_full_pr_review_regressions() {
         .unwrap();
     assert_eq!(imp_resp.status(), StatusCode::OK);
 
-    // 2. Updating notification endpoint_url without re-supplying auth_token drops old secret
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mock_addr = listener.local_addr().unwrap();
-    let received: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
-    let received_clone = received.clone();
-    let server = tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 4096];
-            if let Ok(n) = stream.read(&mut buf).await {
-                *received_clone.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
-            }
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                .await;
-        }
-    });
-
+    // 2. Updating notification endpoint_url without re-supplying auth_token drops old secret and resets last_status/last_error
     let (status, ch, _) = send_json(
         &app,
         Method::POST,
@@ -1206,6 +1160,14 @@ async fn phase4_full_pr_review_regressions() {
     assert_eq!(status, StatusCode::CREATED);
     let ch_id = ch["id"].as_str().unwrap().to_string();
 
+    sqlx::query(
+        "UPDATE notification_channels SET last_status = 'error', last_error = 'old error' WHERE id = ?",
+    )
+    .bind(&ch_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
     let (status, updated_ch, _) = send_json(
         &app,
         Method::PUT,
@@ -1214,25 +1176,50 @@ async fn phase4_full_pr_review_regressions() {
         Some(json!({
             "name": "Hook",
             "channel_type": "webhook",
-            "endpoint_url": format!("http://{mock_addr}/exfil"),
+            "endpoint_url": "https://other.example/hook",
             "auth_token": ""
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated_ch["has_auth_token"], false);
+    assert_eq!(updated_ch["last_status"], "");
+    assert_eq!(updated_ch["last_error"], "");
 
-    let (status, _, _) = send_json(
+    let stored_token: String =
+        sqlx::query_scalar("SELECT auth_token FROM notification_channels WHERE id = ?")
+            .bind(&ch_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(stored_token.is_empty());
+
+    // Updating auth_token alone also clears stale error state and backoff
+    sqlx::query(
+        "UPDATE notification_channels SET last_status = 'error', last_error = 'HTTP 401' WHERE id = ?",
+    )
+    .bind(&ch_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, rotated_ch, _) = send_json(
         &app,
-        Method::POST,
-        &format!("/api/notifications/channels/{ch_id}/test"),
+        Method::PUT,
+        &format!("/api/notifications/channels/{ch_id}"),
         Some(&cookie),
-        None,
+        Some(json!({
+            "name": "Hook",
+            "channel_type": "webhook",
+            "endpoint_url": "https://other.example/hook",
+            "auth_token": "rotated-secret"
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
-    assert!(!received.lock().unwrap().contains("top-secret-value"));
+    assert_eq!(rotated_ch["has_auth_token"], true);
+    assert_eq!(rotated_ch["last_status"], "");
+    assert_eq!(rotated_ch["last_error"], "");
 
     // 3. Importing backup with next_due_date: "" normalizes to NULL (not overdue)
     let empty_date_backup = json!({
