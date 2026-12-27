@@ -31,6 +31,7 @@ interface OverviewViewProps {
   onOpenDocuments: () => void;
   onOpenConsumables: () => void;
   onOpenPanel: (panelId: string, accessoryId?: string | null) => void;
+  onOpenBreaker?: (panelId: string, breakerId: string) => void;
   onOpenElectrical: () => void;
 }
 
@@ -42,6 +43,7 @@ export function OverviewView({
   onOpenDocuments,
   onOpenConsumables,
   onOpenPanel,
+  onOpenBreaker,
   onOpenElectrical,
 }: OverviewViewProps) {
   const [data, setData] = useState<OverviewResponse | null>(null);
@@ -84,6 +86,12 @@ export function OverviewView({
     ...data.maintenance.overdue_tasks,
     ...data.maintenance.upcoming_tasks,
   ].slice(0, 8);
+
+  const overloadedBreakers = data.electrical.overloaded_breakers ?? [];
+  const overloadedBreakerCount =
+    data.electrical.overloaded_breaker_count ?? overloadedBreakers.length;
+  const electricalAlertCount =
+    data.electrical.replace_accessories.length + overloadedBreakerCount;
 
   return (
     <div className="space-y-6">
@@ -188,10 +196,10 @@ export function OverviewView({
           <div className="text-[11px] font-medium text-slate-500">Electrical Alerts</div>
           <div
             className={`mt-1 text-2xl font-bold ${
-              data.electrical.replace_accessories.length > 0 ? 'text-red-500' : 'text-emerald-500'
+              electricalAlertCount > 0 ? 'text-red-500' : 'text-emerald-500'
             }`}
           >
-            {data.electrical.replace_accessories.length}
+            {electricalAlertCount}
           </div>
           <div className="text-[10px] text-slate-500">
             {data.electrical.panel_count} active panel{data.electrical.panel_count === 1 ? '' : 's'}
@@ -392,6 +400,41 @@ export function OverviewView({
       )}
 
       <SpendAnalyticsCard />
+
+      {overloadedBreakers.length > 0 && (
+        <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-4">
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-red-600 dark:text-red-400">
+            <AlertTriangle className="h-4 w-4" />
+            Overloaded Electrical Circuits ({overloadedBreakerCount}
+            {overloadedBreakerCount > overloadedBreakers.length
+              ? ` · showing top ${overloadedBreakers.length}`
+              : ''}
+            )
+          </h2>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {overloadedBreakers.map((b) => (
+              <button
+                key={b.breaker_id}
+                type="button"
+                onClick={() =>
+                  onOpenBreaker
+                    ? onOpenBreaker(b.panel_id, b.breaker_id)
+                    : onOpenPanel(b.panel_id, null)
+                }
+                className="flex items-center justify-between gap-2 rounded-xl border border-red-500/20 bg-white px-3 py-2 text-left text-xs hover:border-red-500/50 dark:bg-slate-900"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-semibold">{b.label || 'Unnamed breaker'}</div>
+                  <div className="text-[11px] text-slate-500">{b.panel_name}</div>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] font-semibold text-red-600 dark:text-red-400">
+                  {b.estimated_load_amps}A / {b.amperage}A ({b.load_pct}%)
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {data.electrical.replace_accessories.length > 0 && (
         <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-4">

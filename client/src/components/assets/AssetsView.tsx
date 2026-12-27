@@ -401,8 +401,14 @@ export function AssetsView({
                   <dd className="font-medium">{formatCurrencyCents(selected.purchase_price_cents)}</dd>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-950/60">
-                  <dt className="text-slate-500">Installed</dt>
-                  <dd className="font-medium">{selected.install_date || selected.purchase_date || '—'}</dd>
+                  <dt className="text-slate-500">
+                    {!selected.install_date?.trim() && selected.purchase_date?.trim()
+                      ? 'Purchased'
+                      : 'Installed'}
+                  </dt>
+                  <dd className="font-medium">
+                    {selected.install_date?.trim() || selected.purchase_date?.trim() || '—'}
+                  </dd>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-950/60">
                   <dt className="text-slate-500">Warranty Expires</dt>

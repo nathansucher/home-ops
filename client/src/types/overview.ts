@@ -13,6 +13,16 @@ export interface OverviewAccessoryAlert {
   last_inspected_date: string | null;
 }
 
+export interface OverviewBreakerOverload {
+  breaker_id: string;
+  panel_id: string;
+  panel_name: string;
+  label: string;
+  amperage: number;
+  estimated_load_amps: number;
+  load_pct: number;
+}
+
 export interface OverviewResponse {
   today: string;
   maintenance: {
@@ -37,6 +47,8 @@ export interface OverviewResponse {
     panel_count: number;
     active_upgrade_count: number;
     replace_accessories: OverviewAccessoryAlert[];
+    overloaded_breaker_count: number;
+    overloaded_breakers: OverviewBreakerOverload[];
   };
   consumables: {
     total_count: number;

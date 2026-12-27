@@ -737,14 +737,16 @@ export function ProjectDetailView({
                         <p className="text-[10px] text-slate-500">{ph.taken_at}</p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePhoto(ph.id)}
-                      className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
-                      title="Delete photo"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePhoto(ph.id)}
+                        className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
+                        title="Delete photo"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

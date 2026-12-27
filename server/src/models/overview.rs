@@ -34,11 +34,24 @@ pub struct OverviewAccessoryAlertDto {
     pub last_inspected_date: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct OverviewBreakerOverloadDto {
+    pub breaker_id: String,
+    pub panel_id: String,
+    pub panel_name: String,
+    pub label: String,
+    pub amperage: i64,
+    pub estimated_load_amps: f64,
+    pub load_pct: i64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct OverviewElectricalDto {
     pub panel_count: i64,
     pub active_upgrade_count: i64,
     pub replace_accessories: Vec<OverviewAccessoryAlertDto>,
+    pub overloaded_breaker_count: i64,
+    pub overloaded_breakers: Vec<OverviewBreakerOverloadDto>,
 }
 
 #[derive(Debug, Serialize)]

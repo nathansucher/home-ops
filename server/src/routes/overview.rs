@@ -7,6 +7,7 @@ use serde::Deserialize;
 use sqlx::FromRow;
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::{round_amps, DEFAULT_LIGHT_FIXTURE_AMPS};
 use crate::domain::maintenance_schedule::validate_iso_date;
 use crate::error::AppError;
 use crate::models::asset::AssetDto;
@@ -14,8 +15,8 @@ use crate::models::consumable::{ConsumableDto, ConsumableRow};
 use crate::models::maintenance::MaintenanceTaskDto;
 use crate::models::overview::{
     CategorySpendDto, MonthlySpendDto, OverviewAccessoryAlertDto, OverviewAssetsDto,
-    OverviewConsumablesDto, OverviewElectricalDto, OverviewMaintenanceDto, OverviewProjectsDto,
-    OverviewResponseDto, SpendAnalyticsDto,
+    OverviewBreakerOverloadDto, OverviewConsumablesDto, OverviewElectricalDto,
+    OverviewMaintenanceDto, OverviewProjectsDto, OverviewResponseDto, SpendAnalyticsDto,
 };
 use crate::models::project::ProjectSummaryDto;
 use crate::AppState;
@@ -51,6 +52,17 @@ pub struct SpendAnalyticsQuery {
 struct BudgetRow {
     total_budget_cents: i64,
     total_spent_cents: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct BreakerLoadRow {
+    breaker_id: String,
+    panel_id: String,
+    panel_name: String,
+    label: String,
+    amperage: i64,
+    outlet_amps: f64,
+    light_count: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -240,6 +252,76 @@ pub async fn get_overview(
     .fetch_all(&state.pool)
     .await?;
 
+    // Separate subqueries prevent join fanout between outlet accessories and light fixtures.
+    let breaker_loads = sqlx::query_as::<_, BreakerLoadRow>(
+        r#"
+        SELECT
+            b.id AS breaker_id,
+            b.panel_id,
+            p.name AS panel_name,
+            b.label,
+            b.amperage,
+            COALESCE(oa_agg.total_amps, 0.0) AS outlet_amps,
+            COALESCE(lt_agg.light_count, 0) AS light_count
+        FROM breakers b
+        JOIN panels p ON p.id = b.panel_id
+        LEFT JOIN (
+            SELECT f.breaker_id, COALESCE(SUM(oa.amps * oa.quantity), 0.0) AS total_amps
+            FROM outlet_accessories oa
+            JOIN fixtures f ON f.id = oa.fixture_id
+            WHERE f.breaker_id IS NOT NULL
+            GROUP BY f.breaker_id
+        ) oa_agg ON oa_agg.breaker_id = b.id
+        LEFT JOIN (
+            SELECT f.breaker_id, COUNT(*) AS light_count
+            FROM fixtures f
+            WHERE f.breaker_id IS NOT NULL AND f.fixture_type = 'light'
+            GROUP BY f.breaker_id
+        ) lt_agg ON lt_agg.breaker_id = b.id
+        WHERE p.status = 'active'
+          AND b.device_role != 'blank'
+          AND b.amperage IS NOT NULL
+          AND b.amperage > 0
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut overloaded_breakers: Vec<OverviewBreakerOverloadDto> = breaker_loads
+        .into_iter()
+        .filter_map(|row| {
+            let load = round_amps(
+                row.outlet_amps + (row.light_count as f64) * DEFAULT_LIGHT_FIXTURE_AMPS,
+            );
+            let limit = row.amperage as f64;
+            if !load.is_finite() || load <= limit {
+                return None;
+            }
+            let mut load_pct = ((load / limit) * 100.0).round() as i64;
+            if load_pct <= 100 {
+                load_pct = 101;
+            }
+            Some(OverviewBreakerOverloadDto {
+                breaker_id: row.breaker_id,
+                panel_id: row.panel_id,
+                panel_name: row.panel_name,
+                label: row.label,
+                amperage: row.amperage,
+                estimated_load_amps: load,
+                load_pct,
+            })
+        })
+        .collect();
+    overloaded_breakers.sort_by(|a, b| {
+        b.load_pct
+            .cmp(&a.load_pct)
+            .then_with(|| a.panel_name.cmp(&b.panel_name))
+            .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| a.breaker_id.cmp(&b.breaker_id))
+    });
+    let overloaded_breaker_count = overloaded_breakers.len() as i64;
+    overloaded_breakers.truncate(20);
+
     let warranty_cutoff = today_date
         .checked_add_days(Days::new(60))
         .unwrap_or(today_date)
@@ -353,6 +435,8 @@ pub async fn get_overview(
             panel_count,
             active_upgrade_count,
             replace_accessories,
+            overloaded_breaker_count,
+            overloaded_breakers,
         },
         consumables: OverviewConsumablesDto {
             total_count: consumables_total,

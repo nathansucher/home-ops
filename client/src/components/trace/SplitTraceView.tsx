@@ -23,6 +23,7 @@ import { PanelBoard } from '../panel/PanelBoard';
 import { PrintDirectory } from '../panel/PrintDirectory';
 
 interface SplitTraceViewProps {
+  readOnly?: boolean;
   initialPanelId?: string | null;
   initialBreakerId?: string | null;
   initialFloorId?: string | null;
@@ -54,6 +55,7 @@ function getTracedBreakerIdsForBreaker(
 }
 
 export function SplitTraceView({
+  readOnly = false,
   initialPanelId = null,
   initialBreakerId = null,
   initialFloorId = null,
@@ -266,6 +268,7 @@ export function SplitTraceView({
   }
 
   async function reassignFixture(fixture: Fixture, nextBreakerId: string | null) {
+    if (readOnly) return;
     setSavingFixtureId(fixture.id);
     setAssignError(null);
     try {
@@ -310,7 +313,7 @@ export function SplitTraceView({
       if (!assignMode) setSelectedBreakerId(null);
       return;
     }
-    if (assignMode && selectedBreakerId) {
+    if (!readOnly && assignMode && selectedBreakerId) {
       if (fixture.breaker_id !== selectedBreakerId) {
         void reassignFixture(fixture, selectedBreakerId);
       }
@@ -456,14 +459,14 @@ export function SplitTraceView({
             </span>
           )}
 
-          {selectedBreakerId && assignMode && allBreakersMap.has(selectedBreakerId) && (
+          {!readOnly && selectedBreakerId && assignMode && allBreakersMap.has(selectedBreakerId) && (
             <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
               Click fixtures to assign → #{formatSlotSummary(allBreakersMap.get(selectedBreakerId)!.breaker.slots)}{' '}
               ({allBreakersMap.get(selectedBreakerId)!.breaker.label || 'Unnamed'})
             </span>
           )}
 
-          {!selectedBreakerId && assignMode && (
+          {!readOnly && !selectedBreakerId && assignMode && (
             <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
               Select a breaker on the left, then click fixtures to assign
             </span>
@@ -481,19 +484,21 @@ export function SplitTraceView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setAssignMode((v) => !v)}
-            title="When enabled, select a breaker on the left and click fixtures on the floor plan to assign them to that circuit"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              assignMode
-                ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                : 'border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'
-            }`}
-          >
-            <ArrowRightLeft className="h-3.5 w-3.5" />
-            <span>Reassign Mode</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setAssignMode((v) => !v)}
+              title="When enabled, select a breaker on the left and click fixtures on the floor plan to assign them to that circuit"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                assignMode
+                  ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  : 'border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              <span>Reassign Mode</span>
+            </button>
+          )}
           {/* Mobile basement toggle */}
           <div className="flex lg:hidden rounded-lg border border-slate-300 p-0.5 dark:border-slate-700">
             <button
@@ -790,45 +795,47 @@ export function SplitTraceView({
                   )}
               </div>
 
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                <label
-                  htmlFor="trace-reassign-breaker"
-                  className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Circuit:
-                </label>
-                <select
-                  id="trace-reassign-breaker"
-                  disabled={savingFixtureId === selectedFixture.id}
-                  value={selectedFixture.breaker_id ?? ''}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
-                    void reassignFixture(selectedFixture, nextId);
-                    if (nextId) {
-                      const owner = allBreakersMap.get(nextId);
-                      if (owner) setActivePanelId(owner.panel.id);
-                      setSelectedBreakerId(nextId);
-                    } else {
-                      setSelectedBreakerId(null);
-                    }
-                  }}
-                  className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="">— Unassigned —</option>
-                  {panels.map((p) => (
-                    <optgroup key={p.id} label={p.name}>
-                      {p.breakers
-                        .filter((b) => b.device_role !== 'blank')
-                        .map((b) => (
-                          <option key={b.id} value={b.id}>
-                            #{formatSlotSummary(b.slots)} · {b.label || 'Unnamed'} (
-                            {b.amperage ? `${b.amperage}A` : '—'})
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </div>
+              {!readOnly && (
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="trace-reassign-breaker"
+                    className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                  >
+                    Circuit:
+                  </label>
+                  <select
+                    id="trace-reassign-breaker"
+                    disabled={savingFixtureId === selectedFixture.id}
+                    value={selectedFixture.breaker_id ?? ''}
+                    onChange={(e) => {
+                      const nextId = e.target.value || null;
+                      void reassignFixture(selectedFixture, nextId);
+                      if (nextId) {
+                        const owner = allBreakersMap.get(nextId);
+                        if (owner) setActivePanelId(owner.panel.id);
+                        setSelectedBreakerId(nextId);
+                      } else {
+                        setSelectedBreakerId(null);
+                      }
+                    }}
+                    className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">— Unassigned —</option>
+                    {panels.map((p) => (
+                      <optgroup key={p.id} label={p.name}>
+                        {p.breakers
+                          .filter((b) => b.device_role !== 'blank')
+                          .map((b) => (
+                            <option key={b.id} value={b.id}>
+                              #{formatSlotSummary(b.slots)} · {b.label || 'Unnamed'} (
+                              {b.amperage ? `${b.amperage}A` : '—'})
+                            </option>
+                          ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
         </div>

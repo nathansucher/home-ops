@@ -33,7 +33,7 @@ interface FixtureEditorModalProps {
   floor: FloorDetail;
   fixture: Fixture | null;
   initialPos?: { x: number; y: number };
-  onSaved: () => void;
+  onSaved: (fixtureId: string) => void;
   onAccessoriesChanged?: () => void;
   onDeleted: () => void;
   onClose: () => void;
@@ -211,7 +211,7 @@ export function FixtureEditorModal({
           onAccessoriesChanged?.();
         }
       }
-      onSaved();
+      onSaved(targetId!);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to save fixture.');
       setSaving(false);
