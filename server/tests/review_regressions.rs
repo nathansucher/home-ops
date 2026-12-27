@@ -897,3 +897,266 @@ async fn revert_cutover_restores_ready_status() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn sqlite_temp_store_is_memory_and_streaming_backup_leaves_no_temp_files() {
+    let tmp = std::env::temp_dir().join(format!("hbp-reg-bkp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let db_path = tmp.join("test.db");
+    let pool = db::init_pool(&db_path).await.unwrap();
+
+    let temp_store: i64 = sqlx::query_scalar("PRAGMA temp_store")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(temp_store, 2, "expected PRAGMA temp_store = MEMORY (2)");
+
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    // Upload a valid PNG on a panel so the exported ZIP includes uploads/
+    let panel = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/panels")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from(
+                        json!({
+                            "name": "Main",
+                            "bus_type": "main_breaker",
+                            "breaker_style": "toggle",
+                            "column_layout": "odd_even",
+                            "phase_layout": "alternating_rows",
+                            "total_slots": 20
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let panel_id = panel["id"].as_str().unwrap();
+
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE,
+    ];
+    let boundary = "BKPSTREAM";
+    let upload_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/panels/{panel_id}/photo"))
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(multipart_body(
+                    boundary,
+                    "panel.png",
+                    "image/png",
+                    png_bytes,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upload_resp.status(), StatusCode::OK);
+
+    // Export ZIP and verify home-ops-backup.zip filename + streamed bytes + zero .tmp-export-* files
+    let export_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/backup/export?format=zip")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_resp.status(), StatusCode::OK);
+    assert_eq!(
+        export_resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "attachment; filename=\"home-ops-backup.zip\""
+    );
+    let content_length: usize = export_resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .expect("expected Content-Length header on exported ZIP")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let zip_bytes = export_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(content_length, zip_bytes.len());
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&zip_bytes)).unwrap();
+    assert_eq!(archive.len(), 2, "expected backup.json and 1 upload");
+    let mut found_json = false;
+    for i in 0..archive.len() {
+        if archive.by_index(i).unwrap().name().unwrap() == "backup.json" {
+            found_json = true;
+        }
+    }
+    assert!(found_json);
+
+    // Ensure router split preserved 404 fallback and CSRF enforcement on backup routes
+    let missing_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/does-not-exist")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+
+    let csrf_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(csrf_resp.status(), StatusCode::FORBIDDEN);
+
+    let assert_no_tmp_files = |dir: &std::path::Path| {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                assert!(!name.starts_with(".tmp-"), "leftover temp file: {name}");
+            }
+        }
+    };
+    assert_no_tmp_files(&tmp);
+    assert_no_tmp_files(&tmp.join("uploads"));
+
+    // Import valid ZIP
+    let import_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(multipart_body(
+                    boundary,
+                    "backup.zip",
+                    "application/zip",
+                    &zip_bytes,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(import_ok.status(), StatusCode::OK);
+    let imported = body_json(import_ok).await;
+    assert_eq!(imported["counts"]["uploads_restored"], 1);
+    assert_no_tmp_files(&tmp);
+    assert_no_tmp_files(&tmp.join("uploads"));
+
+    // Import invalid ZIP containing bad-magic upload must fail and leave zero temp files
+    let mut bad_buf = Vec::new();
+    {
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut bad_buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("backup.json", opts).unwrap();
+        zw.write_all(
+            json!({
+                "schema_version": 1,
+                "exported_at": "2026-01-01T00:00:00Z",
+                "panels": [],
+                "breakers": [],
+                "breaker_slots": [],
+                "panel_accessories": [],
+                "floors": [],
+                "rooms": [],
+                "fixtures": []
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        zw.start_file("uploads/bad.png", opts).unwrap();
+        zw.write_all(b"not a png file").unwrap();
+        zw.finish().unwrap();
+    }
+    let import_bad = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(multipart_body(
+                    boundary,
+                    "bad.zip",
+                    "application/zip",
+                    &bad_buf,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(import_bad.status(), StatusCode::BAD_REQUEST);
+    assert_no_tmp_files(&tmp);
+    assert_no_tmp_files(&tmp.join("uploads"));
+
+    // JSON export uses new filename as well
+    let json_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/backup/export?format=json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json_resp.status(), StatusCode::OK);
+    assert_eq!(
+        json_resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "attachment; filename=\"home-ops-backup.json\""
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

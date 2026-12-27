@@ -1,15 +1,19 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Read, Write};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 use axum::body::Body;
-use axum::extract::{Multipart, Query, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::extract::{Multipart, Query, Request, State};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::Json;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
+use tokio::io::AsyncWriteExt;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -41,7 +45,7 @@ use crate::domain::slot_validation::{
 };
 use crate::domain::upload_safety::{
     detect_document_magic, ensure_not_symlink, sanitize_filename,
-    validate_document_filename_extension, write_bytes_safely, MAX_UPLOAD_BYTES,
+    validate_document_filename_extension, MAX_UPLOAD_BYTES,
 };
 use crate::domain::validation::{
     validate_checklist_json, validate_finite_coord, validate_hex_color, validate_max_len,
@@ -50,7 +54,6 @@ use crate::domain::validation::{
 use crate::error::AppError;
 use crate::models::floor::Point2D;
 use crate::models::upgrade::PreCutoverSnapshot;
-use crate::routes::extract_multipart_file;
 use crate::AppState;
 
 pub const BACKUP_SCHEMA_VERSION: u32 = 1;
@@ -58,6 +61,100 @@ const MAX_BACKUP_JSON_BYTES: usize = 10 * 1024 * 1024;
 const MAX_BACKUP_IMPORT_BYTES: usize = 50 * 1024 * 1024;
 const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES: usize = 100 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 1_000;
+
+struct TempFileGuard {
+    path: PathBuf,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+struct StagedFilesGuard(Vec<StagedUpload>);
+
+impl StagedFilesGuard {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn push(&mut self, item: StagedUpload) {
+        self.0.push(item);
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn pop(&mut self) -> Option<StagedUpload> {
+        self.0.pop()
+    }
+}
+
+impl Drop for StagedFilesGuard {
+    fn drop(&mut self) {
+        for (staged, _, _) in &self.0 {
+            let _ = std::fs::remove_file(staged);
+        }
+    }
+}
+
+async fn extract_multipart_file_to_path(
+    mut multipart: Multipart,
+    field_name: &str,
+    dest_path: &Path,
+    max_bytes: usize,
+) -> Result<TempFileGuard, AppError> {
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::BadRequest(format!("Invalid multipart payload: {e}")))?
+    {
+        if field.name() == Some(field_name) {
+            let guard = TempFileGuard::new(dest_path.to_path_buf());
+            let mut file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dest_path)
+                .await
+                .map_err(AppError::internal)?;
+            let mut written: usize = 0;
+
+            while let Some(chunk) = field
+                .chunk()
+                .await
+                .map_err(|e| AppError::BadRequest(format!("Failed reading upload: {e}")))?
+            {
+                written = written.saturating_add(chunk.len());
+                if written > max_bytes {
+                    return Err(AppError::BadRequest(format!(
+                        "Uploaded file exceeds maximum allowed size of {max_bytes} bytes"
+                    )));
+                }
+                file.write_all(&chunk).await.map_err(AppError::internal)?;
+            }
+
+            file.flush().await.map_err(AppError::internal)?;
+            drop(file);
+            return Ok(guard);
+        }
+    }
+
+    Err(AppError::BadRequest(format!(
+        "Missing '{field_name}' field"
+    )))
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
@@ -668,7 +765,7 @@ pub async fn export(
         );
         resp.headers_mut().insert(
             CONTENT_DISPOSITION,
-            HeaderValue::from_static("attachment; filename=\"home-breaker-panel-backup.json\""),
+            HeaderValue::from_static("attachment; filename=\"home-ops-backup.json\""),
         );
         return Ok(resp);
     }
@@ -732,9 +829,21 @@ pub async fn export(
     }
 
     let uploads_dir = state.config.uploads_dir();
-    let archive_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let cursor = Cursor::new(Vec::new());
-        let mut zip = ZipWriter::new(cursor);
+    let data_dir = state.config.data_dir.clone();
+    tokio::fs::create_dir_all(&data_dir)
+        .await
+        .map_err(AppError::internal)?;
+    ensure_not_symlink(&data_dir).await?;
+
+    let export_tmp_path = data_dir.join(format!(".tmp-export-{}.zip", Uuid::new_v4()));
+    let _export_guard = tokio::task::spawn_blocking(move || -> Result<TempFileGuard, AppError> {
+        let guard = TempFileGuard::new(export_tmp_path);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(guard.path())
+            .map_err(AppError::internal)?;
+        let mut zip = ZipWriter::new(std::io::BufWriter::new(file));
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
         zip.start_file("backup.json", opts)
@@ -745,29 +854,47 @@ pub async fn export(
             let path = uploads_dir.join(&name);
             if let Ok(meta) = std::fs::symlink_metadata(&path)
                 && !meta.file_type().is_symlink()
-                && let Ok(mut file) = std::fs::File::open(&path)
+                && let Ok(mut src) = std::fs::File::open(&path)
             {
                 zip.start_file(format!("uploads/{name}"), opts)
                     .map_err(AppError::internal)?;
-                std::io::copy(&mut file, &mut zip).map_err(AppError::internal)?;
+                std::io::copy(&mut src, &mut zip).map_err(AppError::internal)?;
             }
         }
 
-        Ok(zip.finish().map_err(AppError::internal)?.into_inner())
+        let mut writer = zip.finish().map_err(AppError::internal)?;
+        writer.flush().map_err(AppError::internal)?;
+        Ok(guard)
     })
     .await
     .map_err(AppError::internal)??;
 
+    let file_resp = ServeFile::new(_export_guard.path())
+        .oneshot(Request::new(Body::empty()))
+        .await
+        .map_err(AppError::internal)?;
+
+    if !file_resp.status().is_success() {
+        return Err(AppError::internal(std::io::Error::other(format!(
+            "Failed streaming backup archive (status {})",
+            file_resp.status()
+        ))));
+    }
+
+    let content_length = file_resp.headers().get(CONTENT_LENGTH).cloned();
     let mut resp = Response::builder()
         .status(StatusCode::OK)
-        .body(Body::from(archive_bytes))
+        .body(Body::new(file_resp.into_body()))
         .map_err(AppError::internal)?;
     resp.headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/zip"));
     resp.headers_mut().insert(
         CONTENT_DISPOSITION,
-        HeaderValue::from_static("attachment; filename=\"home-breaker-panel-backup.zip\""),
+        HeaderValue::from_static("attachment; filename=\"home-ops-backup.zip\""),
     );
+    if let Some(len) = content_length {
+        resp.headers_mut().insert(CONTENT_LENGTH, len);
+    }
     Ok(resp)
 }
 
@@ -782,61 +909,24 @@ pub async fn import(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
 
-    let raw_bytes: Vec<u8> = if ct.starts_with("multipart/form-data") {
-        extract_multipart_file(multipart, "file", MAX_BACKUP_IMPORT_BYTES).await?
-    } else {
+    if !ct.starts_with("multipart/form-data") {
         return Err(AppError::BadRequest(
             "Upload backup as multipart/form-data with field 'file'".to_string(),
         ));
-    };
+    }
 
-    let (doc, upload_files) = tokio::task::spawn_blocking(move || {
-        let parsed = parse_and_validate_backup_bytes(&raw_bytes)?;
-        validate_backup_domain(&parsed.0)?;
-        Ok::<_, AppError>(parsed)
-    })
-    .await
-    .map_err(AppError::internal)??;
+    let data_dir = state.config.data_dir.clone();
+    tokio::fs::create_dir_all(&data_dir)
+        .await
+        .map_err(AppError::internal)?;
+    ensure_not_symlink(&data_dir).await?;
+
+    let import_tmp_path = data_dir.join(format!(".tmp-import-{}", Uuid::new_v4()));
+    let import_guard =
+        extract_multipart_file_to_path(multipart, "file", &import_tmp_path, MAX_BACKUP_IMPORT_BYTES)
+            .await?;
 
     let _guard = state.backup_lock.lock().await;
-
-    // Collect referenced filenames so unreferenced uploads from ZIPs are not persisted
-    let mut referenced_names: HashSet<String> = HashSet::new();
-    for p in &doc.panels {
-        if let Some(ref f) = p.photo_path {
-            referenced_names.insert(f.clone());
-        }
-    }
-    for f in &doc.floors {
-        if let Some(ref bg) = f.background_image {
-            referenced_names.insert(bg.clone());
-        }
-    }
-    for ml in &doc.maintenance_logs {
-        if let Some(ref photo) = ml.photo_path {
-            referenced_names.insert(photo.clone());
-        }
-    }
-    for pp in &doc.project_photos {
-        referenced_names.insert(pp.file_path.clone());
-    }
-    for a in &doc.assets {
-        if let Some(ref photo) = a.photo_path {
-            referenced_names.insert(photo.clone());
-        }
-    }
-    for d in &doc.documents {
-        referenced_names.insert(d.file_path.clone());
-    }
-    for sp in &doc.system_pins {
-        if let Some(ref photo) = sp.photo_path {
-            referenced_names.insert(photo.clone());
-        }
-    }
-    let filtered_uploads: Vec<(String, Vec<u8>)> = upload_files
-        .into_iter()
-        .filter(|(fname, _)| referenced_names.contains(fname))
-        .collect();
 
     let uploads_dir = state.config.uploads_dir();
     tokio::fs::create_dir_all(&uploads_dir)
@@ -844,47 +934,24 @@ pub async fn import(
         .map_err(AppError::internal)?;
     ensure_not_symlink(&uploads_dir).await?;
 
-    // Stage uploads on disk BEFORE committing DB changes so I/O failures leave DB untouched
-    let mut staged_files: Vec<(std::path::PathBuf, std::path::PathBuf, String)> = Vec::new();
-    for (fname, bytes) in &filtered_uploads {
-        let dest = uploads_dir.join(fname);
-        ensure_not_symlink(&dest).await?;
-        let tmp_path = uploads_dir.join(format!(".tmp-restore-{}", Uuid::new_v4()));
-        if let Err(err) = write_bytes_safely(&tmp_path, bytes).await {
-            for (staged, _, _) in &staged_files {
-                let _ = tokio::fs::remove_file(staged).await;
-            }
-            return Err(err);
-        }
-        staged_files.push((tmp_path, dest, fname.clone()));
-    }
+    let uploads_dir_for_extract = uploads_dir.clone();
+    // Move import_guard into the blocking task so cancellation cannot unlink the archive mid-read.
+    let (doc, mut staged_files) = tokio::task::spawn_blocking(move || {
+        let _import_guard = import_guard;
+        parse_validate_and_stage_backup(_import_guard.path(), &uploads_dir_for_extract)
+    })
+    .await
+    .map_err(AppError::internal)??;
 
-    let mut tx = match state.pool.begin_with("BEGIN IMMEDIATE").await {
-        Ok(tx) => tx,
-        Err(err) => {
-            for (staged, _, _) in &staged_files {
-                let _ = tokio::fs::remove_file(staged).await;
-            }
-            return Err(err.into());
-        }
-    };
+    let referenced_names = collect_referenced_filenames(&doc);
 
-    if let Err(err) = apply_backup_inside_tx(&mut tx, &doc).await {
-        for (staged, _, _) in &staged_files {
-            let _ = tokio::fs::remove_file(staged).await;
-        }
-        return Err(err);
-    }
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    apply_backup_inside_tx(&mut tx, &doc).await?;
+    tx.commit().await?;
 
-    if let Err(err) = tx.commit().await {
-        for (staged, _, _) in &staged_files {
-            let _ = tokio::fs::remove_file(staged).await;
-        }
-        return Err(err.into());
-    }
-
+    let uploads_restored = staged_files.len();
     let mut restored_names: HashSet<String> = referenced_names;
-    for (staged, dest, fname) in staged_files {
+    while let Some((staged, dest, fname)) = staged_files.pop() {
         if let Err(err) = tokio::fs::rename(&staged, &dest).await {
             tracing::warn!(error = %err, file = %fname, "Failed finalizing staged upload");
             let _ = tokio::fs::remove_file(&staged).await;
@@ -922,21 +989,80 @@ pub async fn import(
             documents: doc.documents.len(),
             system_pins: doc.system_pins.len(),
             consumables: doc.consumables.len(),
-            uploads_restored: filtered_uploads.len(),
+            uploads_restored,
         },
     }))
 }
 
-type BackupArchiveData = (BackupDocument, Vec<(String, Vec<u8>)>);
+fn collect_referenced_filenames(doc: &BackupDocument) -> HashSet<String> {
+    let mut referenced_names: HashSet<String> = HashSet::new();
+    for p in &doc.panels {
+        if let Some(ref f) = p.photo_path {
+            referenced_names.insert(f.clone());
+        }
+    }
+    for f in &doc.floors {
+        if let Some(ref bg) = f.background_image {
+            referenced_names.insert(bg.clone());
+        }
+    }
+    for ml in &doc.maintenance_logs {
+        if let Some(ref photo) = ml.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
+    for pp in &doc.project_photos {
+        referenced_names.insert(pp.file_path.clone());
+    }
+    for a in &doc.assets {
+        if let Some(ref photo) = a.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
+    for d in &doc.documents {
+        referenced_names.insert(d.file_path.clone());
+    }
+    for sp in &doc.system_pins {
+        if let Some(ref photo) = sp.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
+    referenced_names
+}
 
-fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, AppError> {
-    if bytes.is_empty() {
+fn write_staged_file_sync(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(AppError::internal)?;
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.flush()) {
+        let _ = std::fs::remove_file(path);
+        return Err(AppError::internal(err));
+    }
+    Ok(())
+}
+
+type StagedUpload = (PathBuf, PathBuf, String);
+
+fn parse_validate_and_stage_backup(
+    archive_path: &Path,
+    uploads_dir: &Path,
+) -> Result<(BackupDocument, StagedFilesGuard), AppError> {
+    let mut file = std::fs::File::open(archive_path).map_err(AppError::internal)?;
+    let file_len = file.metadata().map_err(AppError::internal)?.len();
+    if file_len == 0 {
         return Err(AppError::BadRequest("Backup file is empty".to_string()));
     }
 
+    let mut magic = [0u8; 4];
+    let magic_read = file.read(&mut magic).map_err(AppError::internal)?;
+    drop(file);
+
     // Detect ZIP archive via PK\x03\x04 magic header
-    if bytes.len() >= 4 && bytes[..4] == [0x50, 0x4B, 0x03, 0x04] {
-        let mut archive = ZipArchive::new(Cursor::new(bytes))
+    if magic_read == 4 && magic == [0x50, 0x4B, 0x03, 0x04] {
+        let zip_file = std::fs::File::open(archive_path).map_err(AppError::internal)?;
+        let mut archive = ZipArchive::new(zip_file)
             .map_err(|e| AppError::BadRequest(format!("Invalid ZIP archive: {e}")))?;
 
         if archive.len() > MAX_ZIP_ENTRIES {
@@ -945,10 +1071,10 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
             )));
         }
 
-        let mut backup_json: Option<Vec<u8>> = None;
-        let mut uploads: Vec<(String, Vec<u8>)> = Vec::new();
+        // Pass 1: validate entry names, detect duplicates, and parse/validate backup.json.
+        let mut json_entry_idx: Option<usize> = None;
+        let mut upload_entries: Vec<(usize, String, String)> = Vec::new();
         let mut seen_upload_names: HashSet<String> = HashSet::new();
-        let mut total_uncompressed: usize = 0;
 
         for i in 0..archive.len() {
             let entry = archive
@@ -962,13 +1088,13 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
                 .map_err(|e| AppError::BadRequest(format!("Invalid ZIP entry name: {e}")))?
                 .into_owned();
 
-            let (is_json, upload_safe_name, max_entry_bytes) = if entry_name == "backup.json" {
-                if backup_json.is_some() {
+            if entry_name == "backup.json" {
+                if json_entry_idx.is_some() {
                     return Err(AppError::BadRequest(
                         "ZIP archive contains duplicate 'backup.json' entries".to_string(),
                     ));
                 }
-                (true, None, MAX_BACKUP_JSON_BYTES)
+                json_entry_idx = Some(i);
             } else if let Some(raw_fname) = entry_name.strip_prefix("uploads/") {
                 let safe = sanitize_filename(raw_fname)?.to_string();
                 if !seen_upload_names.insert(safe.clone()) {
@@ -976,22 +1102,61 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
                         "ZIP archive contains duplicate upload entry '{safe}'"
                     )));
                 }
-                (false, Some(safe), MAX_UPLOAD_BYTES)
-            } else {
-                continue;
-            };
+                upload_entries.push((i, entry_name, safe));
+            }
+        }
 
+        let json_idx = json_entry_idx.ok_or_else(|| {
+            AppError::BadRequest("ZIP backup is missing 'backup.json'".to_string())
+        })?;
+
+        let mut total_uncompressed: usize = 0;
+        let json_bytes = {
+            let entry = archive
+                .by_index(json_idx)
+                .map_err(|e| AppError::BadRequest(format!("Corrupt ZIP entry: {e}")))?;
             let mut buf = Vec::new();
             entry
-                .take((max_entry_bytes + 1) as u64)
+                .take((MAX_BACKUP_JSON_BYTES + 1) as u64)
                 .read_to_end(&mut buf)
                 .map_err(|e| AppError::BadRequest(format!("Failed reading ZIP entry: {e}")))?;
-            if buf.len() > max_entry_bytes {
+            if buf.len() > MAX_BACKUP_JSON_BYTES {
+                return Err(AppError::BadRequest(
+                    "ZIP entry 'backup.json' exceeds maximum uncompressed size".to_string(),
+                ));
+            }
+            total_uncompressed = total_uncompressed.saturating_add(buf.len());
+            if total_uncompressed > MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES {
+                return Err(AppError::BadRequest(
+                    "ZIP backup exceeds maximum total uncompressed size".to_string(),
+                ));
+            }
+            buf
+        };
+
+        let doc: BackupDocument = serde_json::from_slice(&json_bytes)
+            .map_err(|e| AppError::BadRequest(format!("Invalid backup.json: {e}")))?;
+        drop(json_bytes);
+        validate_backup_domain(&doc)?;
+
+        let referenced_names = collect_referenced_filenames(&doc);
+
+        // Pass 2: validate and stage uploads one file at a time to bound peak memory.
+        let mut staged_files = StagedFilesGuard::new();
+        for (idx, entry_name, safe) in upload_entries {
+            let entry = archive
+                .by_index(idx)
+                .map_err(|e| AppError::BadRequest(format!("Corrupt ZIP entry: {e}")))?;
+            let mut buf = Vec::new();
+            entry
+                .take((MAX_UPLOAD_BYTES + 1) as u64)
+                .read_to_end(&mut buf)
+                .map_err(|e| AppError::BadRequest(format!("Failed reading ZIP entry: {e}")))?;
+            if buf.len() > MAX_UPLOAD_BYTES {
                 return Err(AppError::BadRequest(format!(
                     "ZIP entry '{entry_name}' exceeds maximum uncompressed size"
                 )));
             }
-
             total_uncompressed = total_uncompressed.saturating_add(buf.len());
             if total_uncompressed > MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES {
                 return Err(AppError::BadRequest(
@@ -999,31 +1164,40 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
                 ));
             }
 
-            if is_json {
-                backup_json = Some(buf);
-            } else if let Some(safe) = upload_safe_name {
-                let detected = detect_document_magic(&buf)?;
-                validate_document_filename_extension(&safe, detected)?;
-                uploads.push((safe, buf));
+            let detected = detect_document_magic(&buf)?;
+            validate_document_filename_extension(&safe, detected)?;
+
+            if referenced_names.contains(&safe) {
+                let dest = uploads_dir.join(&safe);
+                match std::fs::symlink_metadata(&dest) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(AppError::BadRequest(
+                            "Invalid file path (symlink not allowed)".to_string(),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(AppError::internal(e)),
+                }
+                let tmp_path = uploads_dir.join(format!(".tmp-restore-{}", Uuid::new_v4()));
+                write_staged_file_sync(&tmp_path, &buf)?;
+                staged_files.push((tmp_path, dest, safe));
             }
         }
 
-        let json_bytes = backup_json.ok_or_else(|| {
-            AppError::BadRequest("ZIP backup is missing 'backup.json'".to_string())
-        })?;
-        let doc: BackupDocument = serde_json::from_slice(&json_bytes)
-            .map_err(|e| AppError::BadRequest(format!("Invalid backup.json: {e}")))?;
-        Ok((doc, uploads))
+        Ok((doc, staged_files))
     } else {
-        if bytes.len() > MAX_BACKUP_JSON_BYTES {
+        if file_len > MAX_BACKUP_JSON_BYTES as u64 {
             return Err(AppError::BadRequest(format!(
                 "JSON backup exceeds maximum size of {} MB",
                 MAX_BACKUP_JSON_BYTES / (1024 * 1024)
             )));
         }
-        let doc: BackupDocument = serde_json::from_slice(bytes)
+        let json_file = std::fs::File::open(archive_path).map_err(AppError::internal)?;
+        let doc: BackupDocument = serde_json::from_reader(std::io::BufReader::new(json_file))
             .map_err(|e| AppError::BadRequest(format!("Invalid JSON backup: {e}")))?;
-        Ok((doc, Vec::new()))
+        validate_backup_domain(&doc)?;
+        Ok((doc, StagedFilesGuard::new()))
     }
 }
 

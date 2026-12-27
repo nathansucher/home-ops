@@ -58,6 +58,8 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    cleanup_orphaned_temp_files(&config).await;
+
     let pool = match db::init_pool(&config.db_path()).await {
         Ok(pool) => pool,
         Err(err) => {
@@ -180,6 +182,31 @@ fn run_healthcheck(host: &str, port: u16) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+async fn cleanup_orphaned_temp_files(config: &Config) {
+    let targets = [
+        (config.data_dir.clone(), [".tmp-export-", ".tmp-import-"].as_slice()),
+        (config.uploads_dir(), [".tmp-restore-"].as_slice()),
+    ];
+
+    for (dir, prefixes) in targets {
+        let Ok(mut rd) = tokio::fs::read_dir(&dir).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if prefixes.iter().any(|p| name_str.starts_with(p))
+                && let Ok(meta) = entry.metadata().await
+                && meta.is_file()
+            {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            }
+        }
     }
 }
 

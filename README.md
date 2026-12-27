@@ -47,7 +47,7 @@ docker compose pull && docker compose up -d
 
 Then open `http://localhost:8080` (configure your admin login on first visit, or set `APP_USERNAME` and `APP_PASSWORD` above).
 
-- **Persistence & Backups**: All data (`breaker-panel.db` and `uploads/`) is stored in `./data`. Admins can also export/import full ZIP backups from **Backup & Restore** in the top bar.
+- **Persistence & Backups**: All data (`breaker-panel.db` and `uploads/`) is stored in `./data`. Admins can also export/import full ZIP backups from **Backup & Restore** in the top bar (backups cover household records, documents, and uploaded images; login credentials, household user accounts, share links, and notification channels remain instance-local and are preserved on restore).
 - **Updating**: Run `docker compose pull && docker compose up -d`.
 - **Building from source**: If you cloned the repository, run `docker compose up -d --build`.
 
