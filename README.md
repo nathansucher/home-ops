@@ -2,6 +2,16 @@
 
 Self-hosted home operations, electrical panel, maintenance, project, and asset platform running in a single lightweight Docker container with SQLite persistence.
 
+![Home Ops Overview Dashboard](docs/screenshots/overview.png)
+
+## Screenshots
+
+| Visual Electrical Panel & Load Tracking | Multi-Layer House Map & Emergency Shutoffs |
+| :---: | :---: |
+| ![Visual Electrical Panel](docs/screenshots/electrical-panel.png) | ![Multi-Layer House Map](docs/screenshots/floor-map.png) |
+| **Bidirectional Split Circuit Trace** | **Scheduled Maintenance & History** |
+| ![Bidirectional Split Circuit Trace](docs/screenshots/trace-view.png) | ![Scheduled Maintenance](docs/screenshots/maintenance.png) |
+
 ## Features
 
 - **Home Overview & Annual Spend Analytics**: At-a-glance dashboard for overdue/upcoming maintenance, active project budgets, expiring warranties (60 days), low-stock consumables, flagged electrical accessories, and stacked monthly/category spend charts.
