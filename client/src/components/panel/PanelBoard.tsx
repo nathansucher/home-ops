@@ -566,7 +566,11 @@ function BreakerCard({
   const isSpd = breaker.device_role === 'surge_protector';
   const slotText = formatSlotSummary(breaker.slots);
   const loadStatus = !isBlank
-    ? getCircuitLoadStatus(breaker.estimated_load_amps, breaker.amperage)
+    ? getCircuitLoadStatus(
+        breaker.estimated_load_amps,
+        breaker.amperage,
+        breaker.nec_design_amps
+      )
     : { pct: null, level: 'none' as const };
   const hasOverloadWarning = warnings.some((w) => w.code === 'circuit_overload');
 
@@ -708,7 +712,7 @@ function BreakerCard({
                       ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                       : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                 }`}
-                title="Estimated circuit load from outlet accessories and light fixtures"
+                title={`Operating: ${formatAmps(breaker.estimated_load_amps)}A · Continuous: ${formatAmps(breaker.continuous_load_amps)}A · All-on peak: ${formatAmps(breaker.connected_peak_amps)}A`}
               >
                 {formatAmps(breaker.estimated_load_amps)}A
                 {breaker.amperage ? ` / ${breaker.amperage}A` : ''}

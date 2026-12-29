@@ -1,6 +1,16 @@
-# Home Ops (Home Breaker Panel) v2.0.1
+# Home Ops (Home Breaker Panel) v2.0.2
 
 Self-hosted home operations, electrical panel, maintenance, project, and asset platform running in a single lightweight Docker container with SQLite persistence.
+
+![Home Ops Overview Dashboard](docs/screenshots/overview.png)
+
+## Screenshots
+
+| Visual Electrical Panel & Load Tracking | Multi-Layer House Map & Emergency Shutoffs |
+| :---: | :---: |
+| ![Visual Electrical Panel](docs/screenshots/electrical-panel.png) | ![Multi-Layer House Map](docs/screenshots/floor-map.png) |
+| **Bidirectional Split Circuit Trace** | **Scheduled Maintenance & History** |
+| ![Bidirectional Split Circuit Trace](docs/screenshots/trace-view.png) | ![Scheduled Maintenance](docs/screenshots/maintenance.png) |
 
 ## Features
 

@@ -105,6 +105,12 @@ export interface Breaker {
   linked_fixture_count: number;
   linked_accessory_count: number;
   estimated_load_amps: number;
+  continuous_load_amps: number;
+  intermittent_load_amps: number;
+  temporary_load_amps: number;
+  max_temporary_amps: number;
+  nec_design_amps: number;
+  connected_peak_amps: number;
   outlet_accessory_count: number;
   created_at: string;
   updated_at: string;
@@ -123,6 +129,12 @@ export interface BreakerFixtureLoad {
 export interface BreakerLoadsResponse {
   breaker_id: string;
   estimated_load_amps: number;
+  continuous_load_amps: number;
+  intermittent_load_amps: number;
+  temporary_load_amps: number;
+  max_temporary_amps: number;
+  nec_design_amps: number;
+  connected_peak_amps: number;
   outlet_accessory_count: number;
   fixtures: BreakerFixtureLoad[];
 }
@@ -134,10 +146,13 @@ export interface CircuitLoadStatus {
 
 export function getCircuitLoadStatus(
   loadAmps: number,
-  breakerAmps: number | null
+  breakerAmps: number | null,
+  necDesignAmps?: number
 ): CircuitLoadStatus {
   const load = Math.round(loadAmps * 100) / 100;
-  if (load <= 0) {
+  const design =
+    necDesignAmps !== undefined ? Math.round(necDesignAmps * 100) / 100 : load;
+  if (load <= 0 && design <= 0) {
     return { pct: breakerAmps && breakerAmps > 0 ? 0 : null, level: 'none' };
   }
   if (!breakerAmps || breakerAmps <= 0) {
@@ -149,8 +164,8 @@ export function getCircuitLoadStatus(
     if (pct <= 100) pct = 101;
     return { pct, level: 'overload' };
   }
-  if (load > limit80) {
-    if (pct <= 80) pct = 81;
+  if (design > breakerAmps) {
+    if (load > limit80 && pct <= 80) pct = 81;
     return { pct, level: 'high' };
   }
   return { pct, level: 'ok' };

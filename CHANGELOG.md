@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-29
+
+### Added
+
+- NEC 210.20(A) duty-cycle classification (`continuous`, `intermittent`, `temporary`) for outlet accessories with migration `0007_accessory_duty_cycle.sql` backfilling all 95 catalog items, inline duty-cycle selectors in the fixture editor, and a Continuous / Intermittent / Max Temp / NEC design / All-on peak breakdown in the breaker load card and tooltips.
+- Home Ops application screenshots in `README.md` (#80).
+
+### Changed
+
+- Circuit load calculations now apply the NEC 125% (80%) continuous-load rule only to continuous loads (3h+ accessories and light fixtures), count temporary loads by the largest single-unit draw in operating/design load, and retain the simultaneous sum as `connected_peak_amps`.
+- `GET /api/overview` overloaded circuits and panel `circuit_overload` / `circuit_high_load` warnings now use duty-cycle operating and NEC design loads so brief/temporary appliances no longer trigger false continuous-load or overload alerts.
+- Backup export/import preserves and validates `duty_cycle` while remaining backwards-compatible with legacy backups lacking the field.
+
 ## [2.0.1] - 2026-12-27
 
 ### Added

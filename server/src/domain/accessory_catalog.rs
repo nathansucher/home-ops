@@ -5,6 +5,9 @@ pub const MIN_ACCESSORY_AMPS: f64 = 0.01;
 pub const MAX_ACCESSORY_AMPS: f64 = 200.0;
 pub const MAX_ACCESSORY_QUANTITY: i64 = 99;
 pub const DEFAULT_LIGHT_FIXTURE_AMPS: f64 = 0.5;
+pub const DEFAULT_DUTY_CYCLE: &str = "continuous";
+
+pub const VALID_DUTY_CYCLES: &[&str] = &["continuous", "intermittent", "temporary"];
 
 pub const VALID_ACCESSORY_CATEGORIES: &[&str] = &[
     "kitchen",
@@ -25,6 +28,7 @@ pub struct CatalogAccessoryItem {
     pub category: &'static str,
     pub default_amps: f64,
     pub voltage: i64,
+    pub default_duty_cycle: &'static str,
     pub notes: &'static str,
 }
 
@@ -59,6 +63,49 @@ pub fn format_amps_trim(amps: f64) -> String {
     trimmed.to_string()
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CircuitLoadSummary {
+    pub continuous_amps: f64,
+    pub intermittent_amps: f64,
+    pub temporary_amps: f64,
+    pub max_temporary_amps: f64,
+    pub estimated_load_amps: f64,
+    pub nec_design_amps: f64,
+    pub connected_peak_amps: f64,
+}
+
+/// Computes NEC 210.20(A) duty-cycle circuit load metrics.
+/// Lights are treated as continuous loads; temporary loads are counted by their largest
+/// single-unit draw in operating/design load while connected_peak_amps retains the all-on sum.
+pub fn compute_circuit_load_summary(
+    continuous_outlet_amps: f64,
+    intermittent_outlet_amps: f64,
+    temporary_outlet_amps: f64,
+    max_temporary_amps: f64,
+    light_count: i64,
+) -> CircuitLoadSummary {
+    let continuous_amps = round_amps(
+        continuous_outlet_amps + (light_count.max(0) as f64) * DEFAULT_LIGHT_FIXTURE_AMPS,
+    );
+    let intermittent_amps = round_amps(intermittent_outlet_amps);
+    let temporary_amps = round_amps(temporary_outlet_amps);
+    let max_temporary_amps = round_amps(max_temporary_amps);
+    let estimated_load_amps = round_amps(continuous_amps + intermittent_amps + max_temporary_amps);
+    let nec_design_amps =
+        round_amps(continuous_amps * 1.25 + intermittent_amps + max_temporary_amps);
+    let connected_peak_amps = round_amps(continuous_amps + intermittent_amps + temporary_amps);
+
+    CircuitLoadSummary {
+        continuous_amps,
+        intermittent_amps,
+        temporary_amps,
+        max_temporary_amps,
+        estimated_load_amps,
+        nec_design_amps,
+        connected_peak_amps,
+    }
+}
+
 pub fn find_catalog_item(key: &str) -> Option<&'static CatalogAccessoryItem> {
     OUTLET_ACCESSORY_CATALOG.iter().find(|item| item.key == key)
 }
@@ -71,6 +118,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 6.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Running average ~1.5A; compressor startup/defrost up to 6A",
     },
     CatalogAccessoryItem {
@@ -79,6 +127,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 5.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Compressor defrost/running draw",
     },
     CatalogAccessoryItem {
@@ -87,6 +136,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Compact compressor cooler",
     },
     CatalogAccessoryItem {
@@ -95,6 +145,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1000-1200W countertop or over-the-range",
     },
     CatalogAccessoryItem {
@@ -103,6 +154,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1100-1500W heating element",
     },
     CatalogAccessoryItem {
@@ -111,6 +163,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 8.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Approx. 1000W brew cycle",
     },
     CatalogAccessoryItem {
@@ -119,6 +172,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 11.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1200-1450W boiler/pump",
     },
     CatalogAccessoryItem {
@@ -127,6 +181,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 12.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1500W fast boil element",
     },
     CatalogAccessoryItem {
@@ -135,6 +190,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 12.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1400-1700W heating element",
     },
     CatalogAccessoryItem {
@@ -143,6 +199,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 8.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Approx. 1000W heating cycle",
     },
     CatalogAccessoryItem {
@@ -151,6 +208,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 2.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "200-300W warming/cooking",
     },
     CatalogAccessoryItem {
@@ -159,6 +217,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 5.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "500-750W intermittent motor",
     },
     CatalogAccessoryItem {
@@ -167,6 +226,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 3.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "300-500W planetary mixer",
     },
     CatalogAccessoryItem {
@@ -175,6 +235,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Heated dry/wash cycle",
     },
     CatalogAccessoryItem {
@@ -183,6 +244,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 6.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1/2 to 3/4 HP intermittent motor",
     },
     CatalogAccessoryItem {
@@ -191,6 +253,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Under-cabinet or chimney hood fan and light",
     },
     CatalogAccessoryItem {
@@ -199,6 +262,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Thermoelectric or compact compressor cooler",
     },
     CatalogAccessoryItem {
@@ -207,6 +271,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 3.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Countertop or under-counter compressor (~300-400W)",
     },
     CatalogAccessoryItem {
@@ -215,6 +280,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "kitchen",
         default_amps: 6.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "700W cooking element",
     },
     // Living Room & Entertainment (120V)
@@ -224,6 +290,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "55-75 inch television (~150-200W)",
     },
     CatalogAccessoryItem {
@@ -232,6 +299,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 2.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Home audio amplifier and subwoofer",
     },
     CatalogAccessoryItem {
@@ -240,6 +308,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 2.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Active gameplay draw (~200-250W)",
     },
     CatalogAccessoryItem {
@@ -248,6 +317,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 0.2,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "10-25W LED bulb(s)",
     },
     CatalogAccessoryItem {
@@ -256,6 +326,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 0.8,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "60-100W incandescent bulb(s)",
     },
     CatalogAccessoryItem {
@@ -264,6 +335,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 2.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Tank pump, light, and heater",
     },
     CatalogAccessoryItem {
@@ -272,6 +344,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 2.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "250-350W lamp or laser projector",
     },
     CatalogAccessoryItem {
@@ -280,6 +353,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 12.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "1500W heater plus LED flame effect",
     },
     CatalogAccessoryItem {
@@ -288,6 +362,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "living",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Intermittent actuator motor",
     },
     // Home Office & Networking (120V)
@@ -297,6 +372,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 3.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Workstation tower (~350-450W)",
     },
     CatalogAccessoryItem {
@@ -305,6 +381,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 6.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "High-wattage GPU workstation (~650-800W)",
     },
     CatalogAccessoryItem {
@@ -313,6 +390,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 0.8,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "65-100W USB-C or brick adapter",
     },
     CatalogAccessoryItem {
@@ -321,6 +399,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 0.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "27-34 inch LCD/OLED display (~50-70W)",
     },
     CatalogAccessoryItem {
@@ -329,6 +408,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 6.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Fuser warm-up/print surge (~600-800W)",
     },
     CatalogAccessoryItem {
@@ -337,6 +417,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 0.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "30-60W active print draw",
     },
     CatalogAccessoryItem {
@@ -345,6 +426,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 0.3,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Continuous 24/7 networking gear (~25-40W)",
     },
     CatalogAccessoryItem {
@@ -353,6 +435,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 2.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Continuous multi-drive server (~150-250W)",
     },
     CatalogAccessoryItem {
@@ -361,6 +444,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 4.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Charging/pass-through load allowance",
     },
     CatalogAccessoryItem {
@@ -369,6 +453,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 0.2,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "20-30W USB power adapter",
     },
     CatalogAccessoryItem {
@@ -377,6 +462,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Managed PoE+ switch powering APs/cameras (~150-200W)",
     },
     CatalogAccessoryItem {
@@ -385,6 +471,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 5.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Continuous rack equipment (~500-650W)",
     },
     CatalogAccessoryItem {
@@ -393,6 +480,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 3.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Heated bed warm-up and print (~350-450W)",
     },
     CatalogAccessoryItem {
@@ -401,6 +489,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "office",
         default_amps: 2.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Intermittent dual-motor lift",
     },
     // Bedroom & Bath (120V)
@@ -410,6 +499,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "bedroom_bath",
         default_amps: 15.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1600-1875W intermittent high draw",
     },
     CatalogAccessoryItem {
@@ -418,6 +508,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "bedroom_bath",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "150-200W heating tool",
     },
     CatalogAccessoryItem {
@@ -426,6 +517,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "bedroom_bath",
         default_amps: 0.6,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "With heated humidifier (~60-80W)",
     },
     CatalogAccessoryItem {
@@ -434,6 +526,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "bedroom_bath",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "150-200W continuous overnight draw",
     },
     CatalogAccessoryItem {
@@ -442,6 +535,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "bedroom_bath",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Instant water/seat heater (~1200W)",
     },
     CatalogAccessoryItem {
@@ -450,6 +544,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "bedroom_bath",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "150-200W heated rack",
     },
     // Climate & Air (120V)
@@ -459,6 +554,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 12.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "1500W continuous heating load",
     },
     CatalogAccessoryItem {
@@ -467,6 +563,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "8,000-12,000 BTU cooling unit",
     },
     CatalogAccessoryItem {
@@ -475,6 +572,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 5.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "50-70 pint basement dehumidifier",
     },
     CatalogAccessoryItem {
@@ -483,6 +581,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 0.5,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Ultrasonic or evaporative fan (~50W)",
     },
     CatalogAccessoryItem {
@@ -491,6 +590,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 0.6,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "50-80W continuous fan",
     },
     CatalogAccessoryItem {
@@ -499,6 +599,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 0.8,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "70-100W AC motor",
     },
     CatalogAccessoryItem {
@@ -507,6 +608,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 8.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "1/2 HP PSC blower motor & control board; ECM motors typically 1-4.5A",
     },
     CatalogAccessoryItem {
@@ -515,6 +617,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 5.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "400-650W ventilation fan motor",
     },
     CatalogAccessoryItem {
@@ -523,6 +626,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 0.8,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "60-100W continuous inline fan",
     },
     CatalogAccessoryItem {
@@ -531,6 +635,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "climate",
         default_amps: 2.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Self-regulating freeze protection (~200-300W)",
     },
     // Laundry & Utility (120V)
@@ -540,6 +645,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Motor spin and water heating peak",
     },
     CatalogAccessoryItem {
@@ -548,6 +654,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 6.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Drum motor and igniter",
     },
     CatalogAccessoryItem {
@@ -556,6 +663,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1100-1400W upright or canister",
     },
     CatalogAccessoryItem {
@@ -564,6 +672,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 12.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1400-1500W steam iron",
     },
     CatalogAccessoryItem {
@@ -572,6 +681,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 8.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "1/3 to 1/2 HP motor with startup surge",
     },
     CatalogAccessoryItem {
@@ -580,6 +690,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Exhaust fan, igniter, and control board",
     },
     CatalogAccessoryItem {
@@ -588,6 +699,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 8.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "120V plug-in hybrid heat pump (~900W)",
     },
     CatalogAccessoryItem {
@@ -596,6 +708,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 0.3,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Control valve and UV/RO transformer",
     },
     CatalogAccessoryItem {
@@ -604,6 +717,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 9.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "1/2 HP submersible pump",
     },
     CatalogAccessoryItem {
@@ -612,6 +726,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "laundry",
         default_amps: 0.8,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Intermittent 60-90W drain pump",
     },
     // Garage & Workshop (120V)
@@ -621,6 +736,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 4.5,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1/2 to 3/4 HP intermittent lift motor",
     },
     CatalogAccessoryItem {
@@ -629,6 +745,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 10.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1200W workshop vacuum",
     },
     CatalogAccessoryItem {
@@ -637,6 +754,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 12.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Portable tank compressor",
     },
     CatalogAccessoryItem {
@@ -645,6 +763,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 15.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "15A heavy workshop saw",
     },
     CatalogAccessoryItem {
@@ -653,6 +772,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 1.5,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "Rapid lithium-ion tool charger",
     },
     CatalogAccessoryItem {
@@ -661,6 +781,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 12.0,
         voltage: 120,
+        default_duty_cycle: "continuous",
         notes: "Continuous 12A portable EVSE (requires 15A+ circuit)",
     },
     CatalogAccessoryItem {
@@ -669,6 +790,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 12.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Drive motor under load",
     },
     CatalogAccessoryItem {
@@ -677,6 +799,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 6.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1/2 to 3/4 HP benchtop or floor tool",
     },
     CatalogAccessoryItem {
@@ -685,6 +808,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 4.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1/2 HP workshop motor",
     },
     CatalogAccessoryItem {
@@ -693,6 +817,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 13.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "1500-1800W high-pressure pump",
     },
     CatalogAccessoryItem {
@@ -701,6 +826,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 3.0,
         voltage: 120,
+        default_duty_cycle: "temporary",
         notes: "Hot rod igniter startup (~300-400W)",
     },
     CatalogAccessoryItem {
@@ -709,6 +835,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "garage",
         default_amps: 3.0,
         voltage: 120,
+        default_duty_cycle: "intermittent",
         notes: "40V-80V rapid battery charger",
     },
     // Major 240V Appliances & Receptacles
@@ -718,6 +845,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 24.0,
         voltage: 240,
+        default_duty_cycle: "intermittent",
         notes: "Typical 30A NEMA 14-30 dryer load",
     },
     CatalogAccessoryItem {
@@ -726,6 +854,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 40.0,
         voltage: 240,
+        default_duty_cycle: "intermittent",
         notes: "Typical 40-50A NEMA 14-50 range load",
     },
     CatalogAccessoryItem {
@@ -734,6 +863,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 32.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "Continuous 32A EVSE on 40A NEMA 14-50/6-50 circuit",
     },
     CatalogAccessoryItem {
@@ -742,6 +872,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 40.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "Continuous 40A EVSE on 50A NEMA 14-50 circuit",
     },
     CatalogAccessoryItem {
@@ -750,6 +881,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 12.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "18,000-24,000 BTU 240V unit",
     },
     CatalogAccessoryItem {
@@ -758,6 +890,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 20.8,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "Continuous 5000W electric workshop heater",
     },
     CatalogAccessoryItem {
@@ -766,6 +899,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 30.0,
         voltage: 240,
+        default_duty_cycle: "temporary",
         notes: "240V NEMA 6-50 workshop welder",
     },
     CatalogAccessoryItem {
@@ -774,6 +908,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 15.0,
         voltage: 240,
+        default_duty_cycle: "temporary",
         notes: "3-5 HP 240V shop compressor",
     },
     CatalogAccessoryItem {
@@ -782,6 +917,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 40.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "240V GFCI-protected spa pack",
     },
     CatalogAccessoryItem {
@@ -790,6 +926,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 21.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "240V blower + 5 kW heat strip; blower-only 3-8A, larger kits 31-83A",
     },
     CatalogAccessoryItem {
@@ -798,6 +935,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 18.8,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "Standard dual-element 4500W tank",
     },
     CatalogAccessoryItem {
@@ -806,6 +944,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 15.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "18,000-24,000 BTU inverter heat pump",
     },
     CatalogAccessoryItem {
@@ -814,6 +953,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 10.0,
         voltage: 240,
+        default_duty_cycle: "intermittent",
         notes: "3/4 to 1.5 HP deep well pump",
     },
     CatalogAccessoryItem {
@@ -822,6 +962,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 13.0,
         voltage: 240,
+        default_duty_cycle: "temporary",
         notes: "3 HP 240V woodworking machine",
     },
     CatalogAccessoryItem {
@@ -830,6 +971,7 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         category: "major_240v",
         default_amps: 25.0,
         voltage: 240,
+        default_duty_cycle: "continuous",
         notes: "Continuous 6000W electric sauna stove",
     },
 ];
@@ -856,6 +998,12 @@ mod tests {
                 matches!(item.voltage, 120 | 240),
                 "Invalid voltage {} for '{}'",
                 item.voltage,
+                item.key
+            );
+            assert!(
+                VALID_DUTY_CYCLES.contains(&item.default_duty_cycle),
+                "Invalid default_duty_cycle '{}' for '{}'",
+                item.default_duty_cycle,
                 item.key
             );
             assert!(
@@ -892,5 +1040,30 @@ mod tests {
         assert_eq!(fixture_base_load_amps("outlet"), 0.0);
         assert!(find_catalog_item("furnace_blower").is_some());
         assert!(find_catalog_item("air_handler_240v").is_some());
+    }
+
+    #[test]
+    fn circuit_load_summary_applies_duty_cycle_rules() {
+        let pure_cont = compute_circuit_load_summary(10.0, 0.0, 0.0, 0.0, 2);
+        assert_eq!(pure_cont.continuous_amps, 11.0);
+        assert_eq!(pure_cont.estimated_load_amps, 11.0);
+        assert_eq!(pure_cont.nec_design_amps, 13.75);
+        assert_eq!(pure_cont.connected_peak_amps, 11.0);
+
+        let pure_temp = compute_circuit_load_summary(0.0, 0.0, 32.5, 12.5, 0);
+        assert_eq!(pure_temp.continuous_amps, 0.0);
+        assert_eq!(pure_temp.max_temporary_amps, 12.5);
+        assert_eq!(pure_temp.estimated_load_amps, 12.5);
+        assert_eq!(pure_temp.nec_design_amps, 12.5);
+        assert_eq!(pure_temp.connected_peak_amps, 32.5);
+
+        let mixed = compute_circuit_load_summary(3.0, 6.0, 22.5, 12.5, 2);
+        assert_eq!(mixed.continuous_amps, 4.0);
+        assert_eq!(mixed.intermittent_amps, 6.0);
+        assert_eq!(mixed.temporary_amps, 22.5);
+        assert_eq!(mixed.max_temporary_amps, 12.5);
+        assert_eq!(mixed.estimated_load_amps, 22.5);
+        assert_eq!(mixed.nec_design_amps, 23.5);
+        assert_eq!(mixed.connected_peak_amps, 32.5);
     }
 }

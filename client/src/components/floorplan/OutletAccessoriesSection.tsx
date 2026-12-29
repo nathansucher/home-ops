@@ -4,6 +4,9 @@ import { ApiError } from '../../api/client';
 import { getOutletAccessoryCatalog } from '../../api/floors';
 import {
   CatalogAccessoryItem,
+  DUTY_CYCLE_DESCRIPTIONS,
+  DUTY_CYCLE_LABELS,
+  DutyCycle,
   FixtureType,
   OUTLET_ACCESSORY_CATEGORY_LABELS,
   formatAmps,
@@ -19,6 +22,7 @@ export interface OutletAccessoryItem {
   amps: number;
   voltage: 120 | 240;
   quantity: number;
+  duty_cycle: DutyCycle;
   notes: string;
 }
 
@@ -29,6 +33,7 @@ export interface NewOutletAccessoryDraft {
   amps: number;
   voltage: 120 | 240;
   quantity: number;
+  duty_cycle: DutyCycle;
   notes: string;
 }
 
@@ -39,7 +44,7 @@ interface OutletAccessoriesSectionProps {
   onAdd: (draft: NewOutletAccessoryDraft) => Promise<void>;
   onUpdate: (
     item: OutletAccessoryItem,
-    patch: { amps?: number; quantityDelta?: number }
+    patch: { amps?: number; quantityDelta?: number; duty_cycle?: DutyCycle }
   ) => Promise<void>;
   onDelete: (item: OutletAccessoryItem) => Promise<void>;
 }
@@ -65,11 +70,13 @@ export function OutletAccessoriesSection({
   const [selectedKey, setSelectedKey] = useState<string>('');
   const [catalogAmps, setCatalogAmps] = useState<string>('');
   const [catalogQty, setCatalogQty] = useState<string>('1');
+  const [catalogDutyCycle, setCatalogDutyCycle] = useState<DutyCycle>('continuous');
 
   const [customName, setCustomName] = useState('');
   const [customCategory, setCustomCategory] = useState('other');
   const [customAmps, setCustomAmps] = useState('');
   const [customQty, setCustomQty] = useState('1');
+  const [customDutyCycle, setCustomDutyCycle] = useState<DutyCycle>('intermittent');
 
   const [busyKeys, setBusyKeys] = useState<Set<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
@@ -155,6 +162,7 @@ export function OutletAccessoriesSection({
       const first = filteredCatalog[0];
       setSelectedKey(first.key);
       setCatalogAmps(String(first.default_amps));
+      setCatalogDutyCycle(first.default_duty_cycle);
     }
   }, [filteredCatalog, selectedKey]);
 
@@ -190,6 +198,7 @@ export function OutletAccessoriesSection({
     const found = filteredCatalog.find((i) => i.key === nextKey);
     if (found) {
       setCatalogAmps(String(found.default_amps));
+      setCatalogDutyCycle(found.default_duty_cycle);
     }
   }
 
@@ -217,6 +226,7 @@ export function OutletAccessoriesSection({
         amps: Math.round(parsedAmps * 100) / 100,
         voltage: expectedVoltage,
         quantity: parsedQty,
+        duty_cycle: catalogDutyCycle,
         notes: '',
       });
       setCatalogQty('1');
@@ -256,6 +266,7 @@ export function OutletAccessoriesSection({
         amps: Math.round(parsedAmps * 100) / 100,
         voltage: expectedVoltage,
         quantity: parsedQty,
+        duty_cycle: customDutyCycle,
         notes: '',
       });
       setCustomName('');
@@ -312,6 +323,24 @@ export function OutletAccessoriesSection({
     }
   }
 
+  async function handleChangeDutyCycle(
+    item: OutletAccessoryItem,
+    duty_cycle: DutyCycle
+  ) {
+    if (duty_cycle === item.duty_cycle) return;
+    setActionError(null);
+    addBusy(item.localId);
+    try {
+      await onUpdate(item, { duty_cycle });
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : 'Failed to update duty cycle.'
+      );
+    } finally {
+      removeBusy(item.localId);
+    }
+  }
+
   async function handleRemove(item: OutletAccessoryItem) {
     setActionError(null);
     addBusy(item.localId);
@@ -350,6 +379,7 @@ export function OutletAccessoriesSection({
                 busy={isBusy}
                 onChangeQty={(delta) => void handleChangeQty(item, delta)}
                 onCommitAmps={(val) => handleCommitAmps(item, val)}
+                onChangeDutyCycle={(dc) => void handleChangeDutyCycle(item, dc)}
                 onRemove={() => void handleRemove(item)}
               />
             );
@@ -509,6 +539,31 @@ export function OutletAccessoriesSection({
                 </button>
               </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor={`${baseId}-catalog-duty`}
+                  className="text-[10px] font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Duty Cycle
+                </label>
+                <select
+                  id={`${baseId}-catalog-duty`}
+                  value={catalogDutyCycle}
+                  disabled={disabled || isAdding || !selectedCatalogItem}
+                  onChange={(e) => setCatalogDutyCycle(e.target.value as DutyCycle)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 disabled:opacity-50"
+                >
+                  {(Object.keys(DUTY_CYCLE_LABELS) as DutyCycle[]).map((dc) => (
+                    <option key={dc} value={dc}>
+                      {DUTY_CYCLE_LABELS[dc]}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {DUTY_CYCLE_DESCRIPTIONS[catalogDutyCycle]}
+                </span>
+              </div>
+
               {selectedCatalogItem?.notes && (
                 <div className="text-[10px] text-slate-500 dark:text-slate-400">
                   Typical: {selectedCatalogItem.notes}
@@ -517,7 +572,8 @@ export function OutletAccessoriesSection({
             </div>
           )
         ) : (
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_76px_64px_auto] items-end">
+          <div className="space-y-2">
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_76px_64px_auto] items-end">
             <div>
               <label htmlFor={`${baseId}-custom-name`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Item Name
@@ -609,6 +665,31 @@ export function OutletAccessoriesSection({
               <Plus className="h-3.5 w-3.5" />
               Add
             </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor={`${baseId}-custom-duty`}
+                className="text-[10px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                Duty Cycle
+              </label>
+              <select
+                id={`${baseId}-custom-duty`}
+                value={customDutyCycle}
+                disabled={disabled || isAdding}
+                onChange={(e) => setCustomDutyCycle(e.target.value as DutyCycle)}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 disabled:opacity-50"
+              >
+                {(Object.keys(DUTY_CYCLE_LABELS) as DutyCycle[]).map((dc) => (
+                  <option key={dc} value={dc}>
+                    {DUTY_CYCLE_LABELS[dc]}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                {DUTY_CYCLE_DESCRIPTIONS[customDutyCycle]}
+              </span>
+            </div>
           </div>
         )}
 
@@ -627,12 +708,14 @@ function AccessoryRowControl({
   busy,
   onChangeQty,
   onCommitAmps,
+  onChangeDutyCycle,
   onRemove,
 }: {
   item: OutletAccessoryItem;
   busy: boolean;
   onChangeQty: (delta: number) => void;
   onCommitAmps: (rawVal: string) => Promise<boolean>;
+  onChangeDutyCycle: (dutyCycle: DutyCycle) => void;
   onRemove: () => void;
 }) {
   const [ampsInput, setAmpsInput] = useState(String(item.amps));
@@ -661,6 +744,19 @@ function AccessoryRowControl({
       </div>
 
       <div className="flex items-center gap-1.5">
+        <select
+          disabled={busy}
+          value={item.duty_cycle}
+          onChange={(e) => onChangeDutyCycle(e.target.value as DutyCycle)}
+          aria-label={`Duty cycle for ${item.name}`}
+          title={DUTY_CYCLE_DESCRIPTIONS[item.duty_cycle]}
+          className="rounded-md border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] dark:border-slate-700 dark:bg-slate-950"
+        >
+          <option value="continuous">Cont</option>
+          <option value="intermittent">Int</option>
+          <option value="temporary">Temp</option>
+        </select>
+
         <div className="flex items-center rounded-md border border-slate-200 dark:border-slate-700">
           <button
             type="button"

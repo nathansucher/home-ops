@@ -26,7 +26,7 @@ import {
   WIRE_GAUGE_PRESETS,
   getCircuitLoadStatus,
 } from '../../types/panel';
-import { formatAmps } from '../../types/floor';
+import { DUTY_CYCLE_SHORT_LABELS, formatAmps } from '../../types/floor';
 import {
   BreakerGeometryMode,
   defaultSlotsForMode,
@@ -993,6 +993,13 @@ export function BreakerEditorModal({
           {isEdit && deviceRole !== 'blank' && (
             <BreakerLoadsCard
               estimatedLoadAmps={loads?.estimated_load_amps ?? breaker.estimated_load_amps}
+              continuousLoadAmps={loads?.continuous_load_amps ?? breaker.continuous_load_amps}
+              intermittentLoadAmps={
+                loads?.intermittent_load_amps ?? breaker.intermittent_load_amps
+              }
+              maxTemporaryAmps={loads?.max_temporary_amps ?? breaker.max_temporary_amps}
+              necDesignAmps={loads?.nec_design_amps ?? breaker.nec_design_amps}
+              connectedPeakAmps={loads?.connected_peak_amps ?? breaker.connected_peak_amps}
               breakerAmpsInput={amperage}
               loads={loads}
               loading={loadsLoading}
@@ -1091,12 +1098,22 @@ export function BreakerEditorModal({
 
 function BreakerLoadsCard({
   estimatedLoadAmps,
+  continuousLoadAmps,
+  intermittentLoadAmps,
+  maxTemporaryAmps,
+  necDesignAmps,
+  connectedPeakAmps,
   breakerAmpsInput,
   loads,
   loading,
   loadsError,
 }: {
   estimatedLoadAmps: number;
+  continuousLoadAmps: number;
+  intermittentLoadAmps: number;
+  maxTemporaryAmps: number;
+  necDesignAmps: number;
+  connectedPeakAmps: number;
   breakerAmpsInput: string;
   loads: BreakerLoadsResponse | null;
   loading: boolean;
@@ -1104,9 +1121,12 @@ function BreakerLoadsCard({
 }) {
   const parsedAmps = Number.parseInt(breakerAmpsInput, 10);
   const breakerAmps = Number.isFinite(parsedAmps) && parsedAmps > 0 ? parsedAmps : null;
-  const status = getCircuitLoadStatus(estimatedLoadAmps, breakerAmps);
+  const status = getCircuitLoadStatus(estimatedLoadAmps, breakerAmps, necDesignAmps);
   const fixturesWithLoad =
     loads?.fixtures.filter((f) => f.accessories.length > 0 || f.total_load_amps > 0) ?? [];
+  const hasLoad = estimatedLoadAmps > 0 || connectedPeakAmps > 0;
+  const peakExceedsOperating = connectedPeakAmps > estimatedLoadAmps + 0.005;
+  const peakExceedsBreaker = breakerAmps !== null && connectedPeakAmps > breakerAmps;
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -1146,8 +1166,39 @@ function BreakerLoadsCard({
           />
           <div
             className="absolute inset-y-0 left-[80%] w-0.5 bg-slate-500/70 dark:bg-slate-400/70"
-            title="80% continuous load threshold"
+            title="80% NEC continuous load limit (applies to 3h+ loads)"
           />
+        </div>
+      )}
+
+      {hasLoad && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-600 dark:text-slate-400 tabular-nums">
+          <span>Continuous: {formatAmps(continuousLoadAmps)}A</span>
+          <span>Intermittent: {formatAmps(intermittentLoadAmps)}A</span>
+          <span>Max Temp: {formatAmps(maxTemporaryAmps)}A</span>
+          {continuousLoadAmps > 0 && breakerAmps !== null && (
+            <span
+              className={
+                necDesignAmps > breakerAmps
+                  ? 'font-semibold text-amber-700 dark:text-amber-300'
+                  : undefined
+              }
+            >
+              NEC design (125% cont): {formatAmps(necDesignAmps)}A / {breakerAmps}A
+            </span>
+          )}
+          {peakExceedsOperating && (
+            <span
+              className={
+                peakExceedsBreaker
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : undefined
+              }
+              title="If all temporary loads run simultaneously"
+            >
+              All-on peak: {formatAmps(connectedPeakAmps)}A
+            </span>
+          )}
         </div>
       )}
 
@@ -1185,12 +1236,13 @@ function BreakerLoadsCard({
                       key={acc.id}
                       className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                     >
-                      {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                      {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A ·{' '}
+                      {DUTY_CYCLE_SHORT_LABELS[acc.duty_cycle] ?? acc.duty_cycle})
                     </span>
                   ))
                 ) : (
                   <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
-                    Light fixture (default {formatAmps(fx.total_load_amps)}A)
+                    Light fixture (default {formatAmps(fx.total_load_amps)}A · Continuous)
                   </span>
                 )}
               </div>

@@ -11,6 +11,7 @@ import {
 import { getPanel, listPanels } from '../../api/panels';
 import { ApiError } from '../../api/client';
 import {
+  DutyCycle,
   FIXTURE_TYPE_META,
   Fixture,
   FixtureType,
@@ -49,6 +50,7 @@ function toAccessoryItem(a: OutletAccessory): OutletAccessoryItem {
     amps: a.amps,
     voltage: a.voltage === 240 ? 240 : 120,
     quantity: a.quantity,
+    duty_cycle: a.duty_cycle ?? 'continuous',
     notes: a.notes,
   };
 }
@@ -201,6 +203,7 @@ export function FixtureEditorModal({
             amps: item.amps,
             voltage: item.voltage,
             quantity: item.quantity,
+            duty_cycle: item.duty_cycle,
             notes: item.notes,
           });
           applyAccessories((prev) =>
@@ -244,6 +247,7 @@ export function FixtureEditorModal({
         amps: draft.amps,
         voltage: draft.voltage,
         quantity: draft.quantity,
+        duty_cycle: draft.duty_cycle,
         notes: draft.notes,
       });
       applyAccessories((prev) => [...prev, toAccessoryItem(created)]);
@@ -262,6 +266,7 @@ export function FixtureEditorModal({
         amps: draft.amps,
         voltage: draft.voltage,
         quantity: draft.quantity,
+        duty_cycle: draft.duty_cycle,
         notes: draft.notes,
       },
     ]);
@@ -269,7 +274,7 @@ export function FixtureEditorModal({
 
   function handleUpdateAccessory(
     item: OutletAccessoryItem,
-    patch: { amps?: number; quantityDelta?: number }
+    patch: { amps?: number; quantityDelta?: number; duty_cycle?: DutyCycle }
   ): Promise<void> {
     return enqueueRowOp(item.localId, async () => {
       if (deletedIdsRef.current.has(item.localId)) return;
@@ -279,6 +284,7 @@ export function FixtureEditorModal({
       if (!current) return;
 
       const nextAmps = patch.amps ?? current.amps;
+      const nextDutyCycle = patch.duty_cycle ?? current.duty_cycle;
       const nextQty =
         patch.quantityDelta !== undefined
           ? Math.max(1, Math.min(99, current.quantity + patch.quantityDelta))
@@ -292,6 +298,7 @@ export function FixtureEditorModal({
           amps: nextAmps,
           voltage: current.voltage,
           quantity: nextQty,
+          duty_cycle: nextDutyCycle,
           notes: current.notes,
         });
         if (!deletedIdsRef.current.has(item.localId)) {
@@ -308,7 +315,7 @@ export function FixtureEditorModal({
       applyAccessories((prev) =>
         prev.map((a) =>
           a.localId === item.localId
-            ? { ...a, amps: nextAmps, quantity: nextQty }
+            ? { ...a, amps: nextAmps, quantity: nextQty, duty_cycle: nextDutyCycle }
             : a
         )
       );

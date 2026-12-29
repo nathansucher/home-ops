@@ -62,6 +62,26 @@ export type OutletAccessoryCategory =
   | 'major_240v'
   | 'other';
 
+export type DutyCycle = 'continuous' | 'intermittent' | 'temporary';
+
+export const DUTY_CYCLE_LABELS: Record<DutyCycle, string> = {
+  continuous: 'Continuous (3h+)',
+  intermittent: 'Intermittent',
+  temporary: 'Temporary / Burst',
+};
+
+export const DUTY_CYCLE_SHORT_LABELS: Record<DutyCycle, string> = {
+  continuous: 'Cont',
+  intermittent: 'Int',
+  temporary: 'Temp',
+};
+
+export const DUTY_CYCLE_DESCRIPTIONS: Record<DutyCycle, string> = {
+  continuous: 'Runs at max load for 3+ hours (subject to NEC 125% / 80% rule)',
+  intermittent: 'Cycles on/off or runs at varying load',
+  temporary: 'Brief, occasional burst (counted by single largest item in operating load)',
+};
+
 export interface OutletAccessory {
   id: string;
   fixture_id: string;
@@ -71,6 +91,7 @@ export interface OutletAccessory {
   amps: number;
   voltage: 120 | 240 | number;
   quantity: number;
+  duty_cycle: DutyCycle;
   notes: string;
   created_at: string;
   updated_at: string;
@@ -82,6 +103,7 @@ export interface CatalogAccessoryItem {
   category: OutletAccessoryCategory | string;
   default_amps: number;
   voltage: 120 | 240;
+  default_duty_cycle: DutyCycle;
   notes: string;
 }
 
@@ -92,6 +114,7 @@ export interface UpsertOutletAccessoryInput {
   amps?: number | null;
   voltage?: number | null;
   quantity: number;
+  duty_cycle?: DutyCycle | null;
   notes: string;
 }
 
