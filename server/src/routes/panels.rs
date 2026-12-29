@@ -9,9 +9,7 @@ use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::{
-    outlet_expected_voltage, round_amps, DEFAULT_LIGHT_FIXTURE_AMPS,
-};
+use crate::domain::accessory_catalog::{compute_circuit_load_summary, outlet_expected_voltage};
 use crate::domain::slot_validation::{
     compute_panel_warnings, slot_phase_leg, validate_panel_config, validate_panel_resize,
     BreakerPlacementInput, PanelValidationConfig, SlotClaim,
@@ -47,7 +45,10 @@ struct GroupedCountRow {
 #[derive(Debug, FromRow)]
 struct BreakerLoadAggRow {
     id: String,
-    total_amps: f64,
+    continuous_amps: f64,
+    intermittent_amps: f64,
+    temporary_amps: f64,
+    max_temporary_amps: f64,
     item_count: i64,
 }
 
@@ -602,7 +603,10 @@ pub async fn fetch_panel_breakers_conn(
     let outlet_loads = sqlx::query_as::<_, BreakerLoadAggRow>(
         r#"
         SELECT f.breaker_id AS id,
-               COALESCE(SUM(oa.amps * oa.quantity), 0.0) AS total_amps,
+               COALESCE(SUM(CASE WHEN oa.duty_cycle = 'continuous' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS continuous_amps,
+               COALESCE(SUM(CASE WHEN oa.duty_cycle = 'intermittent' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS intermittent_amps,
+               COALESCE(SUM(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS temporary_amps,
+               COALESCE(MAX(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps ELSE 0.0 END), 0.0) AS max_temporary_amps,
                COUNT(oa.id) AS item_count
         FROM outlet_accessories oa
         JOIN fixtures f ON f.id = oa.fixture_id
@@ -615,7 +619,18 @@ pub async fn fetch_panel_breakers_conn(
     .fetch_all(&mut *conn)
     .await?
     .into_iter()
-    .map(|r| (r.id, (round_amps(r.total_amps), r.item_count)))
+    .map(|r| {
+        (
+            r.id,
+            (
+                r.continuous_amps,
+                r.intermittent_amps,
+                r.temporary_amps,
+                r.max_temporary_amps,
+                r.item_count,
+            ),
+        )
+    })
     .collect::<HashMap<_, _>>();
 
     let light_counts = sqlx::query_as::<_, GroupedCountRow>(
@@ -657,11 +672,23 @@ pub async fn fetch_panel_breakers_conn(
                 .and_then(|tid| target_panel_names.get(tid).cloned());
             let linked_fixture_count = *fixture_counts.get(&b.id).unwrap_or(&0);
             let linked_accessory_count = *accessory_counts.get(&b.id).unwrap_or(&0);
-            let (outlet_load_amps, outlet_accessory_count) =
-                outlet_loads.get(&b.id).copied().unwrap_or((0.0, 0));
+            let (
+                continuous_outlet_amps,
+                intermittent_outlet_amps,
+                temporary_outlet_amps,
+                max_temporary_amps,
+                outlet_accessory_count,
+            ) = outlet_loads
+                .get(&b.id)
+                .copied()
+                .unwrap_or((0.0, 0.0, 0.0, 0.0, 0));
             let light_count = *light_counts.get(&b.id).unwrap_or(&0);
-            let estimated_load_amps = round_amps(
-                outlet_load_amps + (light_count as f64) * DEFAULT_LIGHT_FIXTURE_AMPS,
+            let load_summary = compute_circuit_load_summary(
+                continuous_outlet_amps,
+                intermittent_outlet_amps,
+                temporary_outlet_amps,
+                max_temporary_amps,
+                light_count,
             );
 
             BreakerDto {
@@ -689,7 +716,13 @@ pub async fn fetch_panel_breakers_conn(
                 phase_legs: legs.into_iter().collect(),
                 linked_fixture_count,
                 linked_accessory_count,
-                estimated_load_amps,
+                estimated_load_amps: load_summary.estimated_load_amps,
+                continuous_load_amps: load_summary.continuous_amps,
+                intermittent_load_amps: load_summary.intermittent_amps,
+                temporary_load_amps: load_summary.temporary_amps,
+                max_temporary_amps: load_summary.max_temporary_amps,
+                nec_design_amps: load_summary.nec_design_amps,
+                connected_peak_amps: load_summary.connected_peak_amps,
                 outlet_accessory_count,
                 created_at: b.created_at,
                 updated_at: b.updated_at,

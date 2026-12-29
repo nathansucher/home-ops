@@ -8,7 +8,9 @@ use sqlx::{FromRow, SqliteConnection};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::{fixture_base_load_amps, round_amps};
+use crate::domain::accessory_catalog::{
+    compute_circuit_load_summary, fixture_base_load_amps, round_amps,
+};
 use crate::domain::slot_validation::{validate_breaker_placement, BreakerPlacementInput};
 use crate::domain::validation::{validate_hex_color, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
@@ -380,20 +382,38 @@ pub async fn get_loads(
             .push(outlet_accessory_row_to_dto(row));
     }
 
-    let mut total_breaker_amps = 0.0;
+    let mut continuous_outlet_amps = 0.0;
+    let mut intermittent_outlet_amps = 0.0;
+    let mut temporary_outlet_amps = 0.0;
+    let mut max_temporary_amps = 0.0_f64;
+    let mut light_count: i64 = 0;
+
     let fixtures: Vec<BreakerFixtureLoadDto> = fixture_rows
         .into_iter()
         .map(|fx| {
+            if fx.fixture_type == "light" {
+                light_count += 1;
+            }
             let accessories = accessories_by_fixture
                 .remove(&fx.fixture_id)
                 .unwrap_or_default();
-            let accessory_amps: f64 = accessories
-                .iter()
-                .map(|a| a.amps * (a.quantity as f64))
-                .sum();
+            let mut accessory_amps = 0.0;
+            for acc in &accessories {
+                let total = acc.amps * (acc.quantity as f64);
+                accessory_amps += total;
+                match acc.duty_cycle.as_str() {
+                    "intermittent" => intermittent_outlet_amps += total,
+                    "temporary" => {
+                        temporary_outlet_amps += total;
+                        if acc.amps > max_temporary_amps {
+                            max_temporary_amps = acc.amps;
+                        }
+                    }
+                    _ => continuous_outlet_amps += total,
+                }
+            }
             let total_load_amps =
                 round_amps(accessory_amps + fixture_base_load_amps(&fx.fixture_type));
-            total_breaker_amps += total_load_amps;
             BreakerFixtureLoadDto {
                 fixture_id: fx.fixture_id,
                 fixture_name: fx.fixture_name,
@@ -406,9 +426,23 @@ pub async fn get_loads(
         })
         .collect();
 
+    let summary = compute_circuit_load_summary(
+        continuous_outlet_amps,
+        intermittent_outlet_amps,
+        temporary_outlet_amps,
+        max_temporary_amps,
+        light_count,
+    );
+
     Ok(Json(BreakerLoadsDto {
         breaker_id: id,
-        estimated_load_amps: round_amps(total_breaker_amps),
+        estimated_load_amps: summary.estimated_load_amps,
+        continuous_load_amps: summary.continuous_amps,
+        intermittent_load_amps: summary.intermittent_amps,
+        temporary_load_amps: summary.temporary_amps,
+        max_temporary_amps: summary.max_temporary_amps,
+        nec_design_amps: summary.nec_design_amps,
+        connected_peak_amps: summary.connected_peak_amps,
         outlet_accessory_count,
         fixtures,
     }))
@@ -430,6 +464,8 @@ fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> Break
         label: payload.label.clone(),
         slots: payload.slots.clone(),
         estimated_load_amps: 0.0,
+        continuous_load_amps: 0.0,
+        nec_design_amps: 0.0,
         has_120v_outlet_fixtures: false,
         has_240v_outlet_fixtures: false,
     }

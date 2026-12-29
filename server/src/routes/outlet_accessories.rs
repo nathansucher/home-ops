@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::auth::AuthSession;
 use crate::domain::accessory_catalog::{
     find_catalog_item, outlet_expected_voltage, round_amps, CatalogAccessoryItem,
-    MAX_ACCESSORIES_PER_OUTLET, MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS,
-    OUTLET_ACCESSORY_CATALOG, VALID_ACCESSORY_CATEGORIES,
+    DEFAULT_DUTY_CYCLE, MAX_ACCESSORIES_PER_OUTLET, MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY,
+    MIN_ACCESSORY_AMPS, OUTLET_ACCESSORY_CATALOG, VALID_ACCESSORY_CATEGORIES, VALID_DUTY_CYCLES,
 };
 use crate::domain::validation::{validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
@@ -31,6 +31,7 @@ struct ResolvedAccessoryFields {
     amps: f64,
     voltage: i64,
     quantity: i64,
+    duty_cycle: String,
     notes: String,
 }
 
@@ -44,6 +45,7 @@ pub fn outlet_accessory_row_to_dto(row: OutletAccessoryRow) -> OutletAccessoryDt
         amps: row.amps,
         voltage: row.voltage,
         quantity: row.quantity,
+        duty_cycle: row.duty_cycle,
         notes: row.notes,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -88,7 +90,7 @@ pub async fn create(
         )));
     }
 
-    let resolved = resolve_and_validate_payload(&payload, expected_voltage)?;
+    let resolved = resolve_and_validate_payload(&payload, expected_voltage, None)?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
 
@@ -96,9 +98,9 @@ pub async fn create(
         r#"
         INSERT INTO outlet_accessories (
             id, fixture_id, catalog_key, name, category, amps, voltage,
-            quantity, notes, created_at, updated_at
+            quantity, duty_cycle, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -109,6 +111,7 @@ pub async fn create(
     .bind(resolved.amps)
     .bind(resolved.voltage)
     .bind(resolved.quantity)
+    .bind(&resolved.duty_cycle)
     .bind(&resolved.notes)
     .bind(&now)
     .bind(&now)
@@ -158,14 +161,14 @@ pub async fn update(
         ))
     })?;
 
-    let resolved = resolve_and_validate_payload(&payload, expected_voltage)?;
+    let resolved = resolve_and_validate_payload(&payload, expected_voltage, Some(&existing))?;
     let now = Utc::now().to_rfc3339();
 
     sqlx::query(
         r#"
         UPDATE outlet_accessories
         SET catalog_key = ?, name = ?, category = ?, amps = ?, voltage = ?,
-            quantity = ?, notes = ?, updated_at = ?
+            quantity = ?, duty_cycle = ?, notes = ?, updated_at = ?
         WHERE id = ?
         "#,
     )
@@ -175,6 +178,7 @@ pub async fn update(
     .bind(resolved.amps)
     .bind(resolved.voltage)
     .bind(resolved.quantity)
+    .bind(&resolved.duty_cycle)
     .bind(&resolved.notes)
     .bind(&now)
     .bind(&id)
@@ -215,10 +219,11 @@ pub async fn delete(
 fn resolve_and_validate_payload(
     payload: &UpsertOutletAccessoryPayload,
     expected_voltage: i64,
+    existing: Option<&OutletAccessoryRow>,
 ) -> Result<ResolvedAccessoryFields, AppError> {
     let catalog_key = normalize_opt(payload.catalog_key.as_deref());
 
-    let (name, category, amps) = if let Some(ref key) = catalog_key {
+    let (name, category, amps, default_duty_cycle) = if let Some(ref key) = catalog_key {
         let item = find_catalog_item(key).ok_or_else(|| {
             AppError::BadRequest(format!("Unknown catalog accessory '{key}'"))
         })?;
@@ -233,7 +238,7 @@ fn resolve_and_validate_payload(
         let category = normalize_opt(payload.category.as_deref())
             .unwrap_or_else(|| item.category.to_string());
         let amps = payload.amps.unwrap_or(item.default_amps);
-        (name, category, amps)
+        (name, category, amps, item.default_duty_cycle)
     } else {
         let name = normalize_opt(payload.name.as_deref()).ok_or_else(|| {
             AppError::BadRequest("Accessory name is required".to_string())
@@ -243,7 +248,28 @@ fn resolve_and_validate_payload(
         let amps = payload.amps.ok_or_else(|| {
             AppError::BadRequest("Accessory amps draw is required".to_string())
         })?;
-        (name, category, amps)
+        (name, category, amps, DEFAULT_DUTY_CYCLE)
+    };
+
+    let duty_cycle = match payload.duty_cycle.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if !VALID_DUTY_CYCLES.contains(&trimmed) {
+                return Err(AppError::BadRequest(format!(
+                    "Invalid duty cycle '{trimmed}'"
+                )));
+            }
+            trimmed.to_string()
+        }
+        None => {
+            if let Some(prev) = existing
+                && prev.catalog_key == catalog_key
+            {
+                prev.duty_cycle.clone()
+            } else {
+                default_duty_cycle.to_string()
+            }
+        }
     };
 
     if let Some(v) = payload.voltage
@@ -279,6 +305,7 @@ fn resolve_and_validate_payload(
         amps: round_amps(amps),
         voltage: expected_voltage,
         quantity: payload.quantity,
+        duty_cycle,
         notes: payload.notes.clone(),
     })
 }

@@ -376,7 +376,11 @@ export function SplitTraceView({
     : null;
   const primaryLoadStatus =
     primaryBreaker && primaryBreaker.device_role !== 'blank'
-      ? getCircuitLoadStatus(primaryBreaker.estimated_load_amps, primaryBreaker.amperage)
+      ? getCircuitLoadStatus(
+          primaryBreaker.estimated_load_amps,
+          primaryBreaker.amperage,
+          primaryBreaker.nec_design_amps
+        )
       : { pct: null, level: 'none' as const };
 
   if (loading) {
@@ -452,6 +456,7 @@ export function SplitTraceView({
                     ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                     : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               }`}
+              title={`Operating: ${formatAmps(primaryBreaker.estimated_load_amps)}A · Continuous: ${formatAmps(primaryBreaker.continuous_load_amps)}A · All-on peak: ${formatAmps(primaryBreaker.connected_peak_amps)}A`}
             >
               Load: {formatAmps(primaryBreaker.estimated_load_amps)}A
               {primaryBreaker.amperage ? ` / ${primaryBreaker.amperage}A` : ''}

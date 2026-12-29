@@ -20,8 +20,9 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::auth::AuthSession;
 use crate::domain::accessory_catalog::{
-    find_catalog_item, outlet_expected_voltage, round_amps, MAX_ACCESSORIES_PER_OUTLET,
-    MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS, VALID_ACCESSORY_CATEGORIES,
+    find_catalog_item, outlet_expected_voltage, round_amps, DEFAULT_DUTY_CYCLE,
+    MAX_ACCESSORIES_PER_OUTLET, MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS,
+    VALID_ACCESSORY_CATEGORIES, VALID_DUTY_CYCLES,
 };
 use crate::domain::maintenance_schedule::{
     validate_enum, validate_iso_date, VALID_ANCHOR_MODES, VALID_INTERVAL_UNITS,
@@ -293,6 +294,8 @@ pub struct BackupOutletAccessory {
     pub amps: f64,
     pub voltage: i64,
     pub quantity: i64,
+    #[serde(default)]
+    pub duty_cycle: Option<String>,
     pub notes: String,
     pub created_at: String,
     pub updated_at: String,
@@ -1370,6 +1373,8 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 .cloned()
                 .unwrap_or_default(),
             estimated_load_amps: 0.0,
+            continuous_load_amps: 0.0,
+            nec_design_amps: 0.0,
             has_120v_outlet_fixtures: false,
             has_240v_outlet_fixtures: false,
         };
@@ -1645,6 +1650,15 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
             )));
         }
         validate_max_len(oa.name.trim(), MAX_NAME_LEN, "Outlet accessory name")?;
+        if let Some(ref dc) = oa.duty_cycle {
+            let trimmed_dc = dc.trim();
+            if !VALID_DUTY_CYCLES.contains(&trimmed_dc) {
+                return Err(AppError::BadRequest(format!(
+                    "Outlet accessory '{}' has invalid duty cycle '{}'",
+                    oa.id, trimmed_dc
+                )));
+            }
+        }
         if let Some(ref ck) = oa.catalog_key {
             let trimmed_ck = ck.trim();
             validate_max_len(trimmed_ck, MAX_NAME_LEN, "Catalog key")?;
@@ -2496,13 +2510,24 @@ async fn apply_backup_inside_tx(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let duty_cycle = oa
+            .duty_cycle
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                norm_catalog_key
+                    .and_then(find_catalog_item)
+                    .map(|item| item.default_duty_cycle)
+            })
+            .unwrap_or(DEFAULT_DUTY_CYCLE);
         sqlx::query(
             r#"
             INSERT INTO outlet_accessories (
                 id, fixture_id, catalog_key, name, category, amps, voltage,
-                quantity, notes, created_at, updated_at
+                quantity, duty_cycle, notes, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&oa.id)
@@ -2513,6 +2538,7 @@ async fn apply_backup_inside_tx(
         .bind(round_amps(oa.amps))
         .bind(oa.voltage)
         .bind(oa.quantity)
+        .bind(duty_cycle)
         .bind(&oa.notes)
         .bind(&oa.created_at)
         .bind(&oa.updated_at)

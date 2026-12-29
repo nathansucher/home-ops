@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sqlx::FromRow;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::{round_amps, DEFAULT_LIGHT_FIXTURE_AMPS};
+use crate::domain::accessory_catalog::compute_circuit_load_summary;
 use crate::domain::maintenance_schedule::validate_iso_date;
 use crate::error::AppError;
 use crate::models::asset::AssetDto;
@@ -61,7 +61,10 @@ struct BreakerLoadRow {
     panel_name: String,
     label: String,
     amperage: i64,
-    outlet_amps: f64,
+    continuous_amps: f64,
+    intermittent_amps: f64,
+    temporary_amps: f64,
+    max_temporary_amps: f64,
     light_count: i64,
 }
 
@@ -261,12 +264,20 @@ pub async fn get_overview(
             p.name AS panel_name,
             b.label,
             b.amperage,
-            COALESCE(oa_agg.total_amps, 0.0) AS outlet_amps,
+            COALESCE(oa_agg.continuous_amps, 0.0) AS continuous_amps,
+            COALESCE(oa_agg.intermittent_amps, 0.0) AS intermittent_amps,
+            COALESCE(oa_agg.temporary_amps, 0.0) AS temporary_amps,
+            COALESCE(oa_agg.max_temporary_amps, 0.0) AS max_temporary_amps,
             COALESCE(lt_agg.light_count, 0) AS light_count
         FROM breakers b
         JOIN panels p ON p.id = b.panel_id
         LEFT JOIN (
-            SELECT f.breaker_id, COALESCE(SUM(oa.amps * oa.quantity), 0.0) AS total_amps
+            SELECT
+                f.breaker_id,
+                COALESCE(SUM(CASE WHEN oa.duty_cycle = 'continuous' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS continuous_amps,
+                COALESCE(SUM(CASE WHEN oa.duty_cycle = 'intermittent' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS intermittent_amps,
+                COALESCE(SUM(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS temporary_amps,
+                COALESCE(MAX(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps ELSE 0.0 END), 0.0) AS max_temporary_amps
             FROM outlet_accessories oa
             JOIN fixtures f ON f.id = oa.fixture_id
             WHERE f.breaker_id IS NOT NULL
@@ -290,9 +301,14 @@ pub async fn get_overview(
     let mut overloaded_breakers: Vec<OverviewBreakerOverloadDto> = breaker_loads
         .into_iter()
         .filter_map(|row| {
-            let load = round_amps(
-                row.outlet_amps + (row.light_count as f64) * DEFAULT_LIGHT_FIXTURE_AMPS,
+            let summary = compute_circuit_load_summary(
+                row.continuous_amps,
+                row.intermittent_amps,
+                row.temporary_amps,
+                row.max_temporary_amps,
+                row.light_count,
             );
+            let load = summary.estimated_load_amps;
             let limit = row.amperage as f64;
             if !load.is_finite() || load <= limit {
                 return None;

@@ -1637,3 +1637,323 @@ async fn light_fixtures_included_switches_excluded_and_furnace_blower_in_catalog
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn duty_cycle_loads_overview_and_backup_compatibility() {
+    let tmp = std::env::temp_dir().join(format!("hbp-acc-duty-{}", uuid::Uuid::new_v4()));
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    // 1. Catalog exposes default_duty_cycle
+    let (s, catalog) = api_json(&app, &cookie, Method::GET, "/api/outlet-accessory-catalog", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let items = catalog.as_array().unwrap();
+    assert_eq!(
+        items.iter().find(|i| i["key"] == "electric_kettle").unwrap()["default_duty_cycle"],
+        "temporary"
+    );
+    assert_eq!(
+        items.iter().find(|i| i["key"] == "refrigerator").unwrap()["default_duty_cycle"],
+        "intermittent"
+    );
+    assert_eq!(
+        items.iter().find(|i| i["key"] == "space_heater").unwrap()["default_duty_cycle"],
+        "continuous"
+    );
+
+    let (panel_id, b15_id, b20_id, _b240_id) = create_panel_and_breakers(&app, &cookie).await;
+    let (s, floor) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/floors",
+        Some(json!({ "name": "Main Floor" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap().to_string();
+
+    let (s, bath_outlet) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b15_id,
+            "name": "Bath Outlet",
+            "fixture_type": "outlet",
+            "x": 50.0,
+            "y": 50.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let bath_outlet_id = bath_outlet["id"].as_str().unwrap().to_string();
+
+    // Invalid duty cycle rejected (including empty string)
+    for bad_dc in ["sometimes", ""] {
+        let (s, _) = api_json(
+            &app,
+            &cookie,
+            Method::POST,
+            &format!("/api/fixtures/{bath_outlet_id}/accessories"),
+            Some(json!({
+                "name": "Bad Duty",
+                "amps": 1.0,
+                "quantity": 1,
+                "duty_cycle": bad_dc
+            })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    // PUT omitting duty_cycle preserves existing custom accessory duty_cycle
+    let (s, custom_temp) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{bath_outlet_id}/accessories"),
+        Some(json!({
+            "name": "Heat Gun",
+            "amps": 2.0,
+            "quantity": 1,
+            "duty_cycle": "temporary"
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let custom_temp_id = custom_temp["id"].as_str().unwrap().to_string();
+    let (s, custom_updated) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/outlet-accessories/{custom_temp_id}"),
+        Some(json!({
+            "name": "Heat Gun Updated",
+            "amps": 2.5,
+            "quantity": 1
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(custom_updated["duty_cycle"], "temporary");
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::DELETE,
+        &format!("/api/outlet-accessories/{custom_temp_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // 2. 15A circuit with 12.5A temporary kettle -> zero warnings
+    let (s, kettle) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{bath_outlet_id}/accessories"),
+        Some(json!({ "catalog_key": "electric_kettle", "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(kettle["duty_cycle"], "temporary");
+    let kettle_id = kettle["id"].as_str().unwrap().to_string();
+
+    let (_, p_detail) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    assert!(!p_detail["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["breaker_id"] == b15_id && (w["code"] == "circuit_high_load" || w["code"] == "circuit_overload")));
+
+    // 15A hair dryer (temporary) on 15A circuit -> still zero warnings
+    let (s, dryer) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/outlet-accessories/{kettle_id}"),
+        Some(json!({ "catalog_key": "hair_dryer", "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(dryer["duty_cycle"], "temporary");
+    let (_, p_detail) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    assert!(!p_detail["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["breaker_id"] == b15_id && (w["code"] == "circuit_high_load" || w["code"] == "circuit_overload")));
+
+    // 3. 20A kitchen circuit: toaster (10A) + microwave (10A) + kettle (12.5A) all temporary
+    //    -> estimated_load_amps = 12.5, connected_peak_amps = 32.5, not overloaded in panel or overview
+    let (s, kitchen_outlet) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b20_id,
+            "name": "Kitchen Counter",
+            "fixture_type": "outlet",
+            "x": 120.0,
+            "y": 50.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let kitchen_outlet_id = kitchen_outlet["id"].as_str().unwrap().to_string();
+
+    for key in ["toaster", "microwave", "electric_kettle"] {
+        let (s, _) = api_json(
+            &app,
+            &cookie,
+            Method::POST,
+            &format!("/api/fixtures/{kitchen_outlet_id}/accessories"),
+            Some(json!({ "catalog_key": key, "quantity": 1 })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+
+    let (s, loads_b20) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{b20_id}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(loads_b20["estimated_load_amps"], 12.5);
+    assert_eq!(loads_b20["max_temporary_amps"], 12.5);
+    assert_eq!(loads_b20["temporary_load_amps"], 32.5);
+    assert_eq!(loads_b20["connected_peak_amps"], 32.5);
+    assert_eq!(loads_b20["continuous_load_amps"], 0.0);
+
+    let (s, p_detail_b20) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let b20_dto = p_detail_b20["breakers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == b20_id)
+        .unwrap();
+    assert_eq!(b20_dto["max_temporary_amps"], 12.5);
+
+    let (s, ov) = api_json(&app, &cookie, Method::GET, "/api/overview", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!ov["electrical"]["overloaded_breakers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["breaker_id"] == b20_id));
+
+    // 4. Mixed continuous + intermittent on 15A circuit: 8A cont + 6A int -> 14A operating, 16A NEC design -> circuit_high_load
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/outlet-accessories/{kettle_id}"),
+        Some(json!({ "name": "Server Load", "amps": 8.0, "quantity": 1, "duty_cycle": "continuous" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{bath_outlet_id}/accessories"),
+        Some(json!({ "name": "Pump", "amps": 6.0, "quantity": 1, "duty_cycle": "intermittent" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let (s, loads_b15) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{b15_id}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(loads_b15["estimated_load_amps"], 14.0);
+    assert_eq!(loads_b15["continuous_load_amps"], 8.0);
+    assert_eq!(loads_b15["intermittent_load_amps"], 6.0);
+    assert_eq!(loads_b15["nec_design_amps"], 16.0);
+
+    let (_, p_detail) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    let b15_warnings: Vec<_> = p_detail["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["breaker_id"] == b15_id && (w["code"] == "circuit_high_load" || w["code"] == "circuit_overload"))
+        .collect();
+    assert_eq!(b15_warnings.len(), 1);
+    assert_eq!(b15_warnings[0]["code"], "circuit_high_load");
+
+    // 5. Backup export/restore preserves duty_cycle, rejects invalid, and defaults legacy backups
+    let (s, exported) = api_json(&app, &cookie, Method::GET, "/api/backup/export?format=json", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(exported["outlet_accessories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["duty_cycle"] == "temporary"));
+
+    for bad_dc in ["bogus", "   "] {
+        let mut bad_backup = exported.clone();
+        bad_backup["outlet_accessories"][0]["duty_cycle"] = json!(bad_dc);
+        let bad_boundary = "hbpdutybad";
+        let bad_body = multipart_backup_body(
+            bad_boundary,
+            "bad-duty.json",
+            "application/json",
+            serde_json::to_vec(&bad_backup).unwrap().as_slice(),
+        );
+        let bad_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/backup/import")
+                    .header(header::COOKIE, &cookie)
+                    .header("x-requested-with", "fetch")
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={bad_boundary}"),
+                    )
+                    .body(Body::from(bad_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    let mut legacy_backup = exported.clone();
+    for item in legacy_backup["outlet_accessories"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("duty_cycle");
+    }
+    let leg_boundary = "hbpdutylegacy";
+    let leg_body = multipart_backup_body(
+        leg_boundary,
+        "legacy-duty.json",
+        "application/json",
+        serde_json::to_vec(&legacy_backup).unwrap().as_slice(),
+    );
+    let leg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={leg_boundary}"),
+                )
+                .body(Body::from(leg_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(leg_resp.status(), StatusCode::OK);
+
+    let (s, restored_b20) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{b20_id}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(restored_b20["estimated_load_amps"], 12.5);
+    assert_eq!(restored_b20["connected_peak_amps"], 32.5);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -95,6 +95,7 @@ pub struct OutletAccessoryRow {
     pub amps: f64,
     pub voltage: i64,
     pub quantity: i64,
+    pub duty_cycle: String,
     pub notes: String,
     pub created_at: String,
     pub updated_at: String,
@@ -110,6 +111,7 @@ pub struct OutletAccessoryDto {
     pub amps: f64,
     pub voltage: i64,
     pub quantity: i64,
+    pub duty_cycle: String,
     pub notes: String,
     pub created_at: String,
     pub updated_at: String,
@@ -124,6 +126,7 @@ pub struct UpsertOutletAccessoryPayload {
     pub voltage: Option<i64>,
     #[serde(default = "default_quantity")]
     pub quantity: i64,
+    pub duty_cycle: Option<String>,
     #[serde(default)]
     pub notes: String,
 }

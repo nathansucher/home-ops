@@ -68,6 +68,8 @@ pub struct BreakerPlacementInput {
     pub label: String,
     pub slots: Vec<SlotClaim>,
     pub estimated_load_amps: f64,
+    pub continuous_load_amps: f64,
+    pub nec_design_amps: f64,
     pub has_120v_outlet_fixtures: bool,
     pub has_240v_outlet_fixtures: bool,
 }
@@ -687,15 +689,21 @@ pub fn compute_panel_warnings(
         if let Some(amp) = b.amperage
             && amp > 0
             && b.estimated_load_amps.is_finite()
-            && b.estimated_load_amps > 0.0
+            && b.continuous_load_amps.is_finite()
+            && b.nec_design_amps.is_finite()
+            && (b.estimated_load_amps > 0.0 || b.nec_design_amps > 0.0)
         {
             let load = round_amps(b.estimated_load_amps);
+            let cont = round_amps(b.continuous_load_amps);
+            let nec = round_amps(b.nec_design_amps);
             let limit = amp as f64;
             let limit_80 = round_amps(limit * 0.8);
             let load_str = format_amps_trim(load);
+            let cont_str = format_amps_trim(cont);
+            let nec_str = format_amps_trim(nec);
             let limit_80_str = format_amps_trim(limit_80);
-            let mut pct = ((load / limit) * 100.0).round() as i64;
             if load > limit {
+                let mut pct = ((load / limit) * 100.0).round() as i64;
                 if pct <= 100 {
                     pct = 101;
                 }
@@ -704,20 +712,33 @@ pub fn compute_panel_warnings(
                     code: "circuit_overload".to_string(),
                     breaker_id: b.id.clone(),
                     message: format!(
-                        "{label}: Estimated outlet load ({load_str}A) exceeds {amp}A breaker rating ({pct}%)."
+                        "{label}: Estimated operating load ({load_str}A) exceeds {amp}A breaker rating ({pct}%)."
                     ),
                 });
-            } else if load > limit_80 {
-                if pct <= 80 {
-                    pct = 81;
-                }
+            } else if nec > limit {
+                let message = if (load - cont).abs() < 0.005 {
+                    let mut pct = ((cont / limit) * 100.0).round() as i64;
+                    if pct <= 80 {
+                        pct = 81;
+                    }
+                    format!(
+                        "{label}: Continuous load ({cont_str}A) exceeds 80% NEC continuous limit ({limit_80_str}A) for a {amp}A breaker ({pct}%)."
+                    )
+                } else {
+                    let mut nec_pct = ((nec / limit) * 100.0).round() as i64;
+                    if nec_pct <= 100 {
+                        nec_pct = 101;
+                    }
+                    let non_cont_str = format_amps_trim(round_amps((load - cont).max(0.0)));
+                    format!(
+                        "{label}: NEC design load ({nec_str}A = 125% × {cont_str}A continuous + {non_cont_str}A non-continuous) exceeds {amp}A breaker capacity ({nec_pct}%)."
+                    )
+                };
                 warnings.push(ElectricalWarning {
                     severity: "warning".to_string(),
                     code: "circuit_high_load".to_string(),
                     breaker_id: b.id.clone(),
-                    message: format!(
-                        "{label}: Estimated outlet load ({load_str}A) exceeds 80% continuous load guideline ({limit_80_str}A) for a {amp}A breaker ({pct}%)."
-                    ),
+                    message,
                 });
             }
         }
@@ -944,6 +965,8 @@ mod tests {
             label: format!("Breaker {id}"),
             slots,
             estimated_load_amps: 0.0,
+            continuous_load_amps: 0.0,
+            nec_design_amps: 0.0,
             has_120v_outlet_fixtures: false,
             has_240v_outlet_fixtures: false,
         }
@@ -1087,16 +1110,22 @@ mod tests {
         at_80.amperage = Some(15);
         at_80.wire_gauge = Some("14 AWG".to_string());
         at_80.estimated_load_amps = 12.0;
+        at_80.continuous_load_amps = 12.0;
+        at_80.nec_design_amps = 15.0;
 
         let mut over_80 = mk_breaker("b_high", 1, full_slots(&[3]));
         over_80.amperage = Some(15);
         over_80.wire_gauge = Some("14 AWG".to_string());
         over_80.estimated_load_amps = 12.5;
+        over_80.continuous_load_amps = 12.5;
+        over_80.nec_design_amps = 15.63;
 
         let mut over_100 = mk_breaker("b_over", 1, full_slots(&[5]));
         over_100.amperage = Some(15);
         over_100.wire_gauge = Some("14 AWG".to_string());
         over_100.estimated_load_amps = 16.0;
+        over_100.continuous_load_amps = 16.0;
+        over_100.nec_design_amps = 20.0;
 
         let warnings = compute_panel_warnings(&panel, &[at_80, over_80, over_100]);
 
@@ -1118,6 +1147,71 @@ mod tests {
     }
 
     #[test]
+    fn duty_cycle_warnings_distinguish_continuous_and_non_continuous_loads() {
+        let panel = modern_panel();
+
+        let mut temp_12_5 = mk_breaker("b_t125", 1, full_slots(&[1]));
+        temp_12_5.amperage = Some(15);
+        temp_12_5.wire_gauge = Some("14 AWG".to_string());
+        temp_12_5.estimated_load_amps = 12.5;
+        temp_12_5.continuous_load_amps = 0.0;
+        temp_12_5.nec_design_amps = 12.5;
+
+        let mut temp_15 = mk_breaker("b_t150", 1, full_slots(&[3]));
+        temp_15.amperage = Some(15);
+        temp_15.wire_gauge = Some("14 AWG".to_string());
+        temp_15.estimated_load_amps = 15.0;
+        temp_15.continuous_load_amps = 0.0;
+        temp_15.nec_design_amps = 15.0;
+
+        // 8A continuous + 6A intermittent -> 14A operating, 16A NEC design -> circuit_high_load
+        let mut mixed_high = mk_breaker("b_mhigh", 1, full_slots(&[5]));
+        mixed_high.amperage = Some(15);
+        mixed_high.wire_gauge = Some("14 AWG".to_string());
+        mixed_high.estimated_load_amps = 14.0;
+        mixed_high.continuous_load_amps = 8.0;
+        mixed_high.nec_design_amps = 16.0;
+
+        // 4A continuous + 9A intermittent -> 13A operating, 14A NEC design -> ok
+        let mut mixed_ok = mk_breaker("b_mok", 1, full_slots(&[7]));
+        mixed_ok.amperage = Some(15);
+        mixed_ok.wire_gauge = Some("14 AWG".to_string());
+        mixed_ok.estimated_load_amps = 13.0;
+        mixed_ok.continuous_load_amps = 4.0;
+        mixed_ok.nec_design_amps = 14.0;
+
+        // 3A continuous + 12.5A temporary -> 15.5A operating -> circuit_overload
+        let mut mixed_over = mk_breaker("b_mover", 1, full_slots(&[9]));
+        mixed_over.amperage = Some(15);
+        mixed_over.wire_gauge = Some("14 AWG".to_string());
+        mixed_over.estimated_load_amps = 15.5;
+        mixed_over.continuous_load_amps = 3.0;
+        mixed_over.nec_design_amps = 16.25;
+
+        let warnings = compute_panel_warnings(
+            &panel,
+            &[temp_12_5, temp_15, mixed_high, mixed_ok, mixed_over],
+        );
+
+        assert!(!warnings.iter().any(|w| w.breaker_id.as_deref() == Some("b_t125")));
+        assert!(!warnings.iter().any(|w| w.breaker_id.as_deref() == Some("b_t150")));
+        assert!(!warnings.iter().any(|w| w.breaker_id.as_deref() == Some("b_mok")));
+
+        let w_mhigh = warnings
+            .iter()
+            .find(|w| w.breaker_id.as_deref() == Some("b_mhigh"))
+            .unwrap();
+        assert_eq!(w_mhigh.code, "circuit_high_load");
+        assert!(w_mhigh.message.contains("16A = 125% × 8A continuous + 6A non-continuous"));
+
+        let w_mover = warnings
+            .iter()
+            .find(|w| w.breaker_id.as_deref() == Some("b_mover"))
+            .unwrap();
+        assert_eq!(w_mover.code, "circuit_overload");
+    }
+
+    #[test]
     fn fractional_load_warnings_and_fixture_voltage_mismatch_are_accurate() {
         let panel = modern_panel();
 
@@ -1125,17 +1219,23 @@ mod tests {
         frac_high.amperage = Some(15);
         frac_high.wire_gauge = Some("14 AWG".to_string());
         frac_high.estimated_load_amps = 12.02;
+        frac_high.continuous_load_amps = 12.02;
+        frac_high.nec_design_amps = 15.03;
 
         let mut frac_over = mk_breaker("b_fo", 1, full_slots(&[3]));
         frac_over.amperage = Some(15);
         frac_over.wire_gauge = Some("14 AWG".to_string());
         frac_over.estimated_load_amps = 15.04;
+        frac_over.continuous_load_amps = 15.04;
+        frac_over.nec_design_amps = 18.8;
 
         let mut high_200a = mk_breaker("b_200", 2, full_slots(&[5, 7]));
         high_200a.amperage = Some(200);
         high_200a.circuit_voltage = Some("240V".to_string());
         high_200a.wire_gauge = None;
         high_200a.estimated_load_amps = 200.01;
+        high_200a.continuous_load_amps = 200.01;
+        high_200a.nec_design_amps = 250.01;
 
         let mut mis_240_on_1p = mk_breaker("b_m240", 1, full_slots(&[9]));
         mis_240_on_1p.has_240v_outlet_fixtures = true;
