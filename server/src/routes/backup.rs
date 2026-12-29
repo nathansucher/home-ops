@@ -50,7 +50,8 @@ use crate::domain::upload_safety::{
 };
 use crate::domain::validation::{
     validate_checklist_json, validate_finite_coord, validate_hex_color, validate_max_len,
-    MAX_COORD_ABS, MAX_MAIN_AMPERAGE, MAX_NAME_LEN, MAX_NOTES_LEN, MAX_POINTS_COUNT,
+    validate_optional_http_url, MAX_COORD_ABS, MAX_MAIN_AMPERAGE, MAX_NAME_LEN, MAX_NOTES_LEN,
+    MAX_POINTS_COUNT,
 };
 use crate::error::AppError;
 use crate::models::floor::Point2D;
@@ -422,6 +423,8 @@ pub struct BackupProjectExpense {
     pub expense_type: String,
     pub amount_cents: i64,
     pub vendor: String,
+    #[serde(default)]
+    pub url: String,
     pub incurred_date: Option<String>,
     pub status: String,
     pub notes: String,
@@ -1900,6 +1903,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
         validate_max_len(pe.title.trim(), MAX_NAME_LEN, "Project expense title")?;
         validate_max_len(&pe.vendor, MAX_NAME_LEN, "Vendor")?;
+        validate_optional_http_url(&pe.url, "Project expense URL")?;
         validate_max_len(&pe.notes, MAX_NOTES_LEN, "Project expense notes")?;
         validate_enum(&pe.expense_type, VALID_EXPENSE_TYPES, "expense_type")?;
         validate_enum(&pe.status, VALID_EXPENSE_STATUSES, "status")?;
@@ -2781,10 +2785,10 @@ async fn apply_backup_inside_tx(
         sqlx::query(
             r#"
             INSERT INTO project_expenses (
-                id, project_id, title, expense_type, amount_cents, vendor,
+                id, project_id, title, expense_type, amount_cents, vendor, url,
                 incurred_date, status, notes, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&pe.id)
@@ -2793,6 +2797,7 @@ async fn apply_backup_inside_tx(
         .bind(&pe.expense_type)
         .bind(pe.amount_cents)
         .bind(&pe.vendor)
+        .bind(pe.url.trim())
         .bind(pe.incurred_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
         .bind(&pe.status)
         .bind(&pe.notes)

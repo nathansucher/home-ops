@@ -14,6 +14,7 @@ use crate::domain::slot_validation::{
     compute_panel_warnings, slot_phase_leg, validate_panel_config, validate_panel_resize,
     BreakerPlacementInput, PanelValidationConfig, SlotClaim,
 };
+use crate::domain::upgrade_planner::{resolve_projected_target_breaker, UpgradeMappingRef};
 use crate::domain::upload_safety::{
     cleanup_upload_if_unreferenced, save_validated_image, MAX_UPLOAD_BYTES,
 };
@@ -70,6 +71,152 @@ struct FeederQueryRow {
 struct PanelNameRow {
     id: String,
     name: String,
+}
+
+#[derive(Debug, FromRow)]
+struct ActiveUpgradeForTargetRow {
+    id: String,
+    source_panel_id: String,
+}
+
+#[derive(Debug, FromRow)]
+struct UpgradeMappingProjRow {
+    source_breaker_id: String,
+    target_breaker_id: Option<String>,
+    action: String,
+}
+
+#[derive(Debug, FromRow)]
+struct UpgradeOverrideProjRow {
+    fixture_id: String,
+    target_breaker_id: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+struct SourceFixtureProjRow {
+    fixture_id: String,
+    breaker_id: String,
+    fixture_type: String,
+}
+
+#[derive(Debug, FromRow)]
+struct SourceOutletAccessoryLoadRow {
+    fixture_id: String,
+    amps: f64,
+    quantity: i64,
+    duty_cycle: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectedFixture {
+    pub fixture_id: String,
+    pub fixture_type: String,
+    pub target_breaker_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannedPanelProjection {
+    pub source_panel_id: String,
+    pub fixtures: Vec<ProjectedFixture>,
+}
+
+/// Resolves projected fixture assignments for a planned upgrade target panel.
+/// Returns `Ok(None)` for active/archived panels or planned panels without a draft/ready upgrade.
+pub async fn fetch_planned_panel_projected_fixtures_conn(
+    conn: &mut SqliteConnection,
+    panel: &PanelRow,
+) -> Result<Option<PlannedPanelProjection>, AppError> {
+    if panel.status != "planned" {
+        return Ok(None);
+    }
+
+    let upgrade = sqlx::query_as::<_, ActiveUpgradeForTargetRow>(
+        r#"
+        SELECT id, source_panel_id
+        FROM panel_upgrades
+        WHERE target_panel_id = ? AND status IN ('draft', 'ready')
+        "#,
+    )
+    .bind(&panel.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some(upgrade) = upgrade else {
+        return Ok(None);
+    };
+
+    let mapping_rows = sqlx::query_as::<_, UpgradeMappingProjRow>(
+        r#"
+        SELECT source_breaker_id, target_breaker_id, action
+        FROM upgrade_circuit_mappings
+        WHERE upgrade_id = ?
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(&upgrade.id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mapping_refs: Vec<UpgradeMappingRef> = mapping_rows
+        .into_iter()
+        .map(|m| UpgradeMappingRef {
+            source_breaker_id: m.source_breaker_id,
+            target_breaker_id: m.target_breaker_id,
+            action: m.action,
+        })
+        .collect();
+
+    let mut mappings_by_source: HashMap<&str, Vec<&UpgradeMappingRef>> = HashMap::new();
+    for m in &mapping_refs {
+        mappings_by_source
+            .entry(m.source_breaker_id.as_str())
+            .or_default()
+            .push(m);
+    }
+
+    let override_rows = sqlx::query_as::<_, UpgradeOverrideProjRow>(
+        "SELECT fixture_id, target_breaker_id FROM upgrade_fixture_overrides WHERE upgrade_id = ?",
+    )
+    .bind(&upgrade.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let overrides: HashMap<String, Option<String>> = override_rows
+        .into_iter()
+        .map(|o| (o.fixture_id, o.target_breaker_id))
+        .collect();
+
+    let source_fixtures = sqlx::query_as::<_, SourceFixtureProjRow>(
+        r#"
+        SELECT fx.id AS fixture_id, fx.breaker_id, fx.fixture_type
+        FROM fixtures fx
+        JOIN breakers b ON b.id = fx.breaker_id
+        WHERE b.panel_id = ?
+        "#,
+    )
+    .bind(&upgrade.source_panel_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut projected = Vec::new();
+    for fx in source_fixtures {
+        let Some(src_mappings) = mappings_by_source.get(fx.breaker_id.as_str()) else {
+            continue;
+        };
+        if let Some(target_breaker_id) =
+            resolve_projected_target_breaker(&fx.fixture_id, src_mappings, &overrides)
+        {
+            projected.push(ProjectedFixture {
+                fixture_id: fx.fixture_id,
+                fixture_type: fx.fixture_type,
+                target_breaker_id,
+            });
+        }
+    }
+
+    Ok(Some(PlannedPanelProjection {
+        source_panel_id: upgrade.source_panel_id,
+        fixtures: projected,
+    }))
 }
 
 pub async fn list(
@@ -537,6 +684,15 @@ pub async fn fetch_panel_breakers_conn(
     conn: &mut SqliteConnection,
     panel: &PanelRow,
 ) -> Result<Vec<BreakerDto>, AppError> {
+    let projection = fetch_planned_panel_projected_fixtures_conn(conn, panel).await?;
+    fetch_panel_breakers_with_projection_conn(conn, panel, projection.as_ref()).await
+}
+
+async fn fetch_panel_breakers_with_projection_conn(
+    conn: &mut SqliteConnection,
+    panel: &PanelRow,
+    projection: Option<&PlannedPanelProjection>,
+) -> Result<Vec<BreakerDto>, AppError> {
     let rows = sqlx::query_as::<_, BreakerRow>(
         "SELECT * FROM breakers WHERE panel_id = ? ORDER BY created_at ASC",
     )
@@ -562,22 +718,6 @@ pub async fn fetch_panel_breakers_conn(
             });
     }
 
-    let fixture_counts = sqlx::query_as::<_, GroupedCountRow>(
-        r#"
-        SELECT f.breaker_id AS id, COUNT(*) AS count
-        FROM fixtures f
-        JOIN breakers b ON b.id = f.breaker_id
-        WHERE b.panel_id = ?
-        GROUP BY f.breaker_id
-        "#,
-    )
-    .bind(&panel.id)
-    .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.count))
-    .collect::<HashMap<_, _>>();
-
     let accessory_counts = sqlx::query_as::<_, GroupedCountRow>(
         r#"
         SELECT breaker_id AS id, COUNT(*) AS count
@@ -600,54 +740,126 @@ pub async fn fetch_panel_breakers_conn(
         .map(|r| (r.id, r.name))
         .collect::<HashMap<_, _>>();
 
-    let outlet_loads = sqlx::query_as::<_, BreakerLoadAggRow>(
-        r#"
-        SELECT f.breaker_id AS id,
-               COALESCE(SUM(CASE WHEN oa.duty_cycle = 'continuous' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS continuous_amps,
-               COALESCE(SUM(CASE WHEN oa.duty_cycle = 'intermittent' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS intermittent_amps,
-               COALESCE(SUM(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS temporary_amps,
-               COALESCE(MAX(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps ELSE 0.0 END), 0.0) AS max_temporary_amps,
-               COUNT(oa.id) AS item_count
-        FROM outlet_accessories oa
-        JOIN fixtures f ON f.id = oa.fixture_id
-        JOIN breakers b ON b.id = f.breaker_id
-        WHERE b.panel_id = ?
-        GROUP BY f.breaker_id
-        "#,
-    )
-    .bind(&panel.id)
-    .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .map(|r| {
-        (
-            r.id,
-            (
-                r.continuous_amps,
-                r.intermittent_amps,
-                r.temporary_amps,
-                r.max_temporary_amps,
-                r.item_count,
-            ),
-        )
-    })
-    .collect::<HashMap<_, _>>();
+    let (fixture_counts, outlet_loads, light_counts) = if panel.status == "planned" {
+        if let Some(proj) = projection {
+            let mut fixture_to_target: HashMap<&str, &str> = HashMap::new();
+            let mut f_counts: HashMap<String, i64> = HashMap::new();
+            let mut l_counts: HashMap<String, i64> = HashMap::new();
+            for pf in &proj.fixtures {
+                fixture_to_target.insert(pf.fixture_id.as_str(), pf.target_breaker_id.as_str());
+                *f_counts.entry(pf.target_breaker_id.clone()).or_insert(0) += 1;
+                if pf.fixture_type == "light" {
+                    *l_counts.entry(pf.target_breaker_id.clone()).or_insert(0) += 1;
+                }
+            }
 
-    let light_counts = sqlx::query_as::<_, GroupedCountRow>(
-        r#"
-        SELECT f.breaker_id AS id, COUNT(*) AS count
-        FROM fixtures f
-        JOIN breakers b ON b.id = f.breaker_id
-        WHERE b.panel_id = ? AND f.fixture_type = 'light'
-        GROUP BY f.breaker_id
-        "#,
-    )
-    .bind(&panel.id)
-    .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.count))
-    .collect::<HashMap<_, _>>();
+            let acc_rows = sqlx::query_as::<_, SourceOutletAccessoryLoadRow>(
+                r#"
+                SELECT oa.fixture_id, oa.amps, oa.quantity, oa.duty_cycle
+                FROM outlet_accessories oa
+                JOIN fixtures f ON f.id = oa.fixture_id
+                JOIN breakers b ON b.id = f.breaker_id
+                WHERE b.panel_id = ?
+                "#,
+            )
+            .bind(&proj.source_panel_id)
+            .fetch_all(&mut *conn)
+            .await?;
+
+            let mut o_loads: HashMap<String, (f64, f64, f64, f64, i64)> = HashMap::new();
+            for oa in acc_rows {
+                let Some(&target_breaker_id) = fixture_to_target.get(oa.fixture_id.as_str()) else {
+                    continue;
+                };
+                let entry = o_loads
+                    .entry(target_breaker_id.to_string())
+                    .or_insert((0.0, 0.0, 0.0, 0.0, 0));
+                let total = oa.amps * (oa.quantity as f64);
+                match oa.duty_cycle.as_str() {
+                    "intermittent" => entry.1 += total,
+                    "temporary" => {
+                        entry.2 += total;
+                        if oa.amps > entry.3 {
+                            entry.3 = oa.amps;
+                        }
+                    }
+                    _ => entry.0 += total,
+                }
+                entry.4 += 1;
+            }
+
+            (f_counts, o_loads, l_counts)
+        } else {
+            (HashMap::new(), HashMap::new(), HashMap::new())
+        }
+    } else {
+        let f_counts = sqlx::query_as::<_, GroupedCountRow>(
+            r#"
+            SELECT f.breaker_id AS id, COUNT(*) AS count
+            FROM fixtures f
+            JOIN breakers b ON b.id = f.breaker_id
+            WHERE b.panel_id = ?
+            GROUP BY f.breaker_id
+            "#,
+        )
+        .bind(&panel.id)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|r| (r.id, r.count))
+        .collect::<HashMap<_, _>>();
+
+        let o_loads = sqlx::query_as::<_, BreakerLoadAggRow>(
+            r#"
+            SELECT f.breaker_id AS id,
+                   COALESCE(SUM(CASE WHEN oa.duty_cycle = 'continuous' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS continuous_amps,
+                   COALESCE(SUM(CASE WHEN oa.duty_cycle = 'intermittent' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS intermittent_amps,
+                   COALESCE(SUM(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps * oa.quantity ELSE 0.0 END), 0.0) AS temporary_amps,
+                   COALESCE(MAX(CASE WHEN oa.duty_cycle = 'temporary' THEN oa.amps ELSE 0.0 END), 0.0) AS max_temporary_amps,
+                   COUNT(oa.id) AS item_count
+            FROM outlet_accessories oa
+            JOIN fixtures f ON f.id = oa.fixture_id
+            JOIN breakers b ON b.id = f.breaker_id
+            WHERE b.panel_id = ?
+            GROUP BY f.breaker_id
+            "#,
+        )
+        .bind(&panel.id)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|r| {
+            (
+                r.id,
+                (
+                    r.continuous_amps,
+                    r.intermittent_amps,
+                    r.temporary_amps,
+                    r.max_temporary_amps,
+                    r.item_count,
+                ),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+
+        let l_counts = sqlx::query_as::<_, GroupedCountRow>(
+            r#"
+            SELECT f.breaker_id AS id, COUNT(*) AS count
+            FROM fixtures f
+            JOIN breakers b ON b.id = f.breaker_id
+            WHERE b.panel_id = ? AND f.fixture_type = 'light'
+            GROUP BY f.breaker_id
+            "#,
+        )
+        .bind(&panel.id)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|r| (r.id, r.count))
+        .collect::<HashMap<_, _>>();
+
+        (f_counts, o_loads, l_counts)
+    };
 
     let mut breakers: Vec<BreakerDto> = rows
         .into_iter()
@@ -747,8 +959,11 @@ pub async fn fetch_panel_detail(
     pool: &SqlitePool,
     panel_id: &str,
 ) -> Result<PanelDetailDto, AppError> {
-    let panel = fetch_panel_row(pool, panel_id).await?;
-    let breakers = fetch_panel_breakers(pool, &panel).await?;
+    let mut tx = pool.begin_with("BEGIN DEFERRED").await?;
+    let panel = fetch_panel_row_conn(&mut tx, panel_id).await?;
+    let projection = fetch_planned_panel_projected_fixtures_conn(&mut tx, &panel).await?;
+    let breakers =
+        fetch_panel_breakers_with_projection_conn(&mut tx, &panel, projection.as_ref()).await?;
 
     let breaker_labels: HashMap<String, String> = breakers
         .iter()
@@ -759,7 +974,7 @@ pub async fn fetch_panel_detail(
         "SELECT * FROM panel_accessories WHERE panel_id = ? ORDER BY created_at ASC",
     )
     .bind(&panel.id)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let accessories = accessory_rows
@@ -800,7 +1015,7 @@ pub async fn fetch_panel_detail(
         "#,
     )
     .bind(&panel.id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?
     .map(|r| FeederLinkDto {
         panel_id: r.panel_id,
@@ -809,31 +1024,55 @@ pub async fn fetch_panel_detail(
         breaker_label: r.breaker_label,
     });
 
-    let fixture_type_rows = sqlx::query_as::<_, BreakerFixtureTypeRow>(
-        r#"
-        SELECT DISTINCT f.breaker_id, f.fixture_type
-        FROM fixtures f
-        JOIN breakers b ON b.id = f.breaker_id
-        WHERE b.panel_id = ? AND f.fixture_type IN ('outlet', 'gfci_outlet', 'outlet_240v')
-        "#,
-    )
-    .bind(&panel.id)
-    .fetch_all(pool)
-    .await?;
-
     let mut outlets_120v: HashSet<String> = HashSet::new();
     let mut outlets_240v: HashSet<String> = HashSet::new();
-    for row in fixture_type_rows {
-        match outlet_expected_voltage(&row.fixture_type) {
-            Some(120) => {
-                outlets_120v.insert(row.breaker_id);
+    if panel.status == "planned" {
+        if let Some(proj) = &projection {
+            for pf in &proj.fixtures {
+                if !matches!(
+                    pf.fixture_type.as_str(),
+                    "outlet" | "gfci_outlet" | "outlet_240v"
+                ) {
+                    continue;
+                }
+                match outlet_expected_voltage(&pf.fixture_type) {
+                    Some(120) => {
+                        outlets_120v.insert(pf.target_breaker_id.clone());
+                    }
+                    Some(240) => {
+                        outlets_240v.insert(pf.target_breaker_id.clone());
+                    }
+                    _ => {}
+                }
             }
-            Some(240) => {
-                outlets_240v.insert(row.breaker_id);
+        }
+    } else {
+        let fixture_type_rows = sqlx::query_as::<_, BreakerFixtureTypeRow>(
+            r#"
+            SELECT DISTINCT f.breaker_id, f.fixture_type
+            FROM fixtures f
+            JOIN breakers b ON b.id = f.breaker_id
+            WHERE b.panel_id = ? AND f.fixture_type IN ('outlet', 'gfci_outlet', 'outlet_240v')
+            "#,
+        )
+        .bind(&panel.id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for row in fixture_type_rows {
+            match outlet_expected_voltage(&row.fixture_type) {
+                Some(120) => {
+                    outlets_120v.insert(row.breaker_id);
+                }
+                Some(240) => {
+                    outlets_240v.insert(row.breaker_id);
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
+
+    tx.commit().await?;
 
     let placement_inputs: Vec<BreakerPlacementInput> = breakers
         .iter()

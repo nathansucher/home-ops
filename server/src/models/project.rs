@@ -112,6 +112,7 @@ pub struct ProjectExpenseDto {
     pub expense_type: String,
     pub amount_cents: i64,
     pub vendor: String,
+    pub url: String,
     pub incurred_date: Option<String>,
     pub status: String,
     pub notes: String,
@@ -220,6 +221,8 @@ pub struct UpsertProjectExpensePayload {
     pub amount_cents: i64,
     #[serde(default)]
     pub vendor: String,
+    #[serde(default)]
+    pub url: String,
     pub incurred_date: Option<String>,
     #[serde(default = "default_expense_status")]
     pub status: String,

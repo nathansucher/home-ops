@@ -10,7 +10,9 @@ use crate::domain::maintenance_schedule::{validate_enum, validate_iso_date, VALI
 use crate::domain::upload_safety::{
     cleanup_upload_if_unreferenced, detect_image_magic, write_bytes_safely, MAX_UPLOAD_BYTES,
 };
-use crate::domain::validation::{validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
+use crate::domain::validation::{
+    validate_max_len, validate_optional_http_url, MAX_NAME_LEN, MAX_NOTES_LEN,
+};
 use crate::error::AppError;
 use crate::models::project::{
     ProjectDetailDto, ProjectExpenseDto, ProjectListQuery, ProjectPhotoDto, ProjectSummaryDto,
@@ -584,6 +586,7 @@ pub async fn create_expense(
     }
     validate_max_len(title, MAX_NAME_LEN, "Expense title")?;
     validate_max_len(&payload.vendor, MAX_NAME_LEN, "Vendor")?;
+    let url = validate_optional_http_url(&payload.url, "Item URL")?;
     validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
     validate_enum(&payload.expense_type, VALID_EXPENSE_TYPES, "expense_type")?;
     validate_enum(&payload.status, VALID_EXPENSE_STATUSES, "status")?;
@@ -607,10 +610,10 @@ pub async fn create_expense(
     sqlx::query(
         r#"
         INSERT INTO project_expenses (
-            id, project_id, title, expense_type, amount_cents, vendor,
+            id, project_id, title, expense_type, amount_cents, vendor, url,
             incurred_date, status, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -619,6 +622,7 @@ pub async fn create_expense(
     .bind(&payload.expense_type)
     .bind(payload.amount_cents)
     .bind(payload.vendor.trim())
+    .bind(&url)
     .bind(incurred_date)
     .bind(&payload.status)
     .bind(payload.notes.trim())
@@ -653,6 +657,7 @@ pub async fn update_expense(
     }
     validate_max_len(title, MAX_NAME_LEN, "Expense title")?;
     validate_max_len(&payload.vendor, MAX_NAME_LEN, "Vendor")?;
+    let url = validate_optional_http_url(&payload.url, "Item URL")?;
     validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
     validate_enum(&payload.expense_type, VALID_EXPENSE_TYPES, "expense_type")?;
     validate_enum(&payload.status, VALID_EXPENSE_STATUSES, "status")?;
@@ -678,7 +683,7 @@ pub async fn update_expense(
     sqlx::query(
         r#"
         UPDATE project_expenses
-        SET title = ?, expense_type = ?, amount_cents = ?, vendor = ?,
+        SET title = ?, expense_type = ?, amount_cents = ?, vendor = ?, url = ?,
             incurred_date = ?, status = ?, notes = ?, updated_at = ?
         WHERE id = ?
         "#,
@@ -687,6 +692,7 @@ pub async fn update_expense(
     .bind(&payload.expense_type)
     .bind(payload.amount_cents)
     .bind(payload.vendor.trim())
+    .bind(&url)
     .bind(incurred_date)
     .bind(&payload.status)
     .bind(payload.notes.trim())

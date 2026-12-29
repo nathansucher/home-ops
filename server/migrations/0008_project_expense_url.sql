@@ -1,0 +1,2 @@
+ALTER TABLE project_expenses
+ADD COLUMN url TEXT NOT NULL DEFAULT '';

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.3] - 2026-12-29
+
+### Added
+
+- Optional `http(s)` link URL (`0008_project_expense_url.sql`, validated and preserved in backup export/import with legacy backup compatibility) and inline editing for project expense items.
+
+### Fixed
+
+- Projected circuit load calculations and electrical warnings (`circuit_overload`, `circuit_high_load`, `fixture_voltage_mismatch`) for planned panel upgrades before cutover across move, merge, split (with per-fixture overrides), and retire mappings on `GET /api/upgrades/{id}`, `GET /api/panels/{id}`, and `GET /api/breakers/{id}/loads`, without double-counting after cutover or leaking planned overloads into `GET /api/overview`.
+- Updated the breaker delete confirmation dialog on planned panels to note that deleting removes upgrade circuit mappings rather than unlinking live floor-plan fixtures.
+
 ## [2.0.2] - 2026-12-29
 
 ### Added

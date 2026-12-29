@@ -21,6 +21,7 @@ use crate::models::panel::{
 use crate::routes::outlet_accessories::outlet_accessory_row_to_dto;
 use crate::routes::panels::{
     fetch_panel_breakers, fetch_panel_breakers_conn, fetch_panel_row, fetch_panel_row_conn,
+    fetch_planned_panel_projected_fixtures_conn,
 };
 use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
@@ -334,41 +335,102 @@ pub async fn get_loads(
 ) -> Result<Json<BreakerLoadsDto>, AppError> {
     let mut tx = state.pool.begin_with("BEGIN DEFERRED").await?;
 
-    let exists = sqlx::query_as::<_, BreakerRow>("SELECT * FROM breakers WHERE id = ?")
+    let breaker = sqlx::query_as::<_, BreakerRow>("SELECT * FROM breakers WHERE id = ?")
         .bind(&id)
         .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Breaker '{id}' not found")))?;
+
+    let panel = fetch_panel_row_conn(&mut tx, &breaker.panel_id).await?;
+
+    let (fixture_rows, accessory_rows) = if panel.status == "planned" {
+        let projection = fetch_planned_panel_projected_fixtures_conn(&mut tx, &panel).await?;
+        let mapped_fixture_ids: HashSet<String> = projection
+            .as_ref()
+            .map(|proj| {
+                proj.fixtures
+                    .iter()
+                    .filter(|pf| pf.target_breaker_id == id)
+                    .map(|pf| pf.fixture_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if mapped_fixture_ids.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let source_panel_id = projection.unwrap().source_panel_id;
+            let all_fixtures = sqlx::query_as::<_, BreakerFixtureRow>(
+                r#"
+                SELECT fx.id AS fixture_id, fx.name AS fixture_name, fx.fixture_type,
+                       r.name AS room_name, fl.name AS floor_name
+                FROM fixtures fx
+                JOIN floors fl ON fl.id = fx.floor_id
+                LEFT JOIN rooms r ON r.id = fx.room_id
+                JOIN breakers b ON b.id = fx.breaker_id
+                WHERE b.panel_id = ?
+                ORDER BY fl.level_order ASC, r.name ASC, fx.name ASC
+                "#,
+            )
+            .bind(&source_panel_id)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            let all_accessories = sqlx::query_as::<_, OutletAccessoryRow>(
+                r#"
+                SELECT oa.*
+                FROM outlet_accessories oa
+                JOIN fixtures fx ON fx.id = oa.fixture_id
+                JOIN breakers b ON b.id = fx.breaker_id
+                WHERE b.panel_id = ?
+                ORDER BY oa.created_at ASC
+                "#,
+            )
+            .bind(&source_panel_id)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            let f_rows = all_fixtures
+                .into_iter()
+                .filter(|fx| mapped_fixture_ids.contains(&fx.fixture_id))
+                .collect();
+            let a_rows = all_accessories
+                .into_iter()
+                .filter(|oa| mapped_fixture_ids.contains(&oa.fixture_id))
+                .collect();
+            (f_rows, a_rows)
+        }
+    } else {
+        let f_rows = sqlx::query_as::<_, BreakerFixtureRow>(
+            r#"
+            SELECT fx.id AS fixture_id, fx.name AS fixture_name, fx.fixture_type,
+                   r.name AS room_name, fl.name AS floor_name
+            FROM fixtures fx
+            JOIN floors fl ON fl.id = fx.floor_id
+            LEFT JOIN rooms r ON r.id = fx.room_id
+            WHERE fx.breaker_id = ?
+            ORDER BY fl.level_order ASC, r.name ASC, fx.name ASC
+            "#,
+        )
+        .bind(&id)
+        .fetch_all(&mut *tx)
         .await?;
-    if exists.is_none() {
-        return Err(AppError::NotFound(format!("Breaker '{id}' not found")));
-    }
 
-    let fixture_rows = sqlx::query_as::<_, BreakerFixtureRow>(
-        r#"
-        SELECT fx.id AS fixture_id, fx.name AS fixture_name, fx.fixture_type,
-               r.name AS room_name, fl.name AS floor_name
-        FROM fixtures fx
-        JOIN floors fl ON fl.id = fx.floor_id
-        LEFT JOIN rooms r ON r.id = fx.room_id
-        WHERE fx.breaker_id = ?
-        ORDER BY fl.level_order ASC, r.name ASC, fx.name ASC
-        "#,
-    )
-    .bind(&id)
-    .fetch_all(&mut *tx)
-    .await?;
+        let a_rows = sqlx::query_as::<_, OutletAccessoryRow>(
+            r#"
+            SELECT oa.*
+            FROM outlet_accessories oa
+            JOIN fixtures fx ON fx.id = oa.fixture_id
+            WHERE fx.breaker_id = ?
+            ORDER BY oa.created_at ASC
+            "#,
+        )
+        .bind(&id)
+        .fetch_all(&mut *tx)
+        .await?;
 
-    let accessory_rows = sqlx::query_as::<_, OutletAccessoryRow>(
-        r#"
-        SELECT oa.*
-        FROM outlet_accessories oa
-        JOIN fixtures fx ON fx.id = oa.fixture_id
-        WHERE fx.breaker_id = ?
-        ORDER BY oa.created_at ASC
-        "#,
-    )
-    .bind(&id)
-    .fetch_all(&mut *tx)
-    .await?;
+        (f_rows, a_rows)
+    };
 
     tx.commit().await?;
 
