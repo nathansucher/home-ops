@@ -1,4 +1,4 @@
-# Home Ops (Home Breaker Panel) v2.0.3
+# Home Ops (Home Breaker Panel) v2.0.4
 
 Self-hosted home operations, electrical panel, maintenance, project, and asset platform running in a single lightweight Docker container with SQLite persistence.
 
