@@ -14,6 +14,42 @@ pub struct SourceFixtureRef {
     pub breaker_id: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct UpgradeMappingRef {
+    pub source_breaker_id: String,
+    pub target_breaker_id: Option<String>,
+    pub action: String,
+}
+
+/// Resolves the projected target breaker for a source-panel fixture before cutover.
+/// Mirrors `execute_cutover_inside_tx`, validating split overrides against current
+/// candidate targets so stale override rows cannot leak load to unmapped breakers.
+pub fn resolve_projected_target_breaker(
+    fixture_id: &str,
+    source_mappings: &[&UpgradeMappingRef],
+    overrides: &HashMap<String, Option<String>>,
+) -> Option<String> {
+    if source_mappings.is_empty() || source_mappings.iter().all(|m| m.action == "retire") {
+        return None;
+    }
+
+    if source_mappings.iter().any(|m| m.action == "split") || source_mappings.len() >= 2 {
+        let candidate_targets: HashSet<&str> = source_mappings
+            .iter()
+            .filter_map(|m| m.target_breaker_id.as_deref())
+            .collect();
+        return overrides
+            .get(fixture_id)
+            .and_then(|opt| opt.as_deref())
+            .filter(|tid| candidate_targets.contains(tid))
+            .map(str::to_string);
+    }
+
+    source_mappings
+        .first()
+        .and_then(|m| m.target_breaker_id.clone())
+}
+
 pub struct UpgradeAnalysis {
     pub unmapped_source_breaker_ids: Vec<String>,
     pub split_fixtures: Vec<SplitFixtureItem>,

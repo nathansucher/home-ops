@@ -1957,3 +1957,433 @@ async fn duty_cycle_loads_overview_and_backup_compatibility() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn planned_upgrade_panel_projects_loads_warnings_and_respects_mapping_modes() {
+    let tmp = std::env::temp_dir().join(format!("hbp-acc-proj-{}", uuid::Uuid::new_v4()));
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    // Source panel with 6 breakers for move, merge (2->1), split (1->2), and retire
+    let (s, src_panel) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/panels",
+        Some(json!({
+            "name": "Existing Panel",
+            "bus_type": "main_breaker",
+            "breaker_style": "toggle",
+            "column_layout": "odd_even",
+            "phase_layout": "alternating_rows",
+            "total_slots": 20,
+            "main_amperage": 100
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let src_panel_id = src_panel["id"].as_str().unwrap().to_string();
+
+    let add_breaker = |panel_id: &str, slot: i64, amps: i64, poles: i64, voltage: &str, label: &str| {
+        let slots = if poles == 2 {
+            json!([
+                { "slot_number": slot, "half_slot": "A" },
+                { "slot_number": slot, "half_slot": "B" },
+                { "slot_number": slot + 2, "half_slot": "A" },
+                { "slot_number": slot + 2, "half_slot": "B" }
+            ])
+        } else {
+            json!([
+                { "slot_number": slot, "half_slot": "A" },
+                { "slot_number": slot, "half_slot": "B" }
+            ])
+        };
+        let body = json!({
+            "poles": poles,
+            "amperage": amps,
+            "circuit_voltage": voltage,
+            "wire_gauge": if amps >= 30 { "10 AWG" } else if amps >= 20 { "12 AWG" } else { "14 AWG" },
+            "label": label,
+            "slots": slots
+        });
+        let pid = panel_id.to_string();
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let (status, dto) = api_json(&app, &cookie, Method::POST, &format!("/api/panels/{pid}/breakers"), Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED, "breaker creation failed: {dto}");
+            dto["id"].as_str().unwrap().to_string()
+        }
+    };
+
+    let src_move = add_breaker(&src_panel_id, 1, 20, 1, "120V", "Move Source").await;
+    let src_merge_a = add_breaker(&src_panel_id, 3, 20, 1, "120V", "Merge A").await;
+    let src_merge_b = add_breaker(&src_panel_id, 5, 20, 1, "120V", "Merge B").await;
+    let src_split = add_breaker(&src_panel_id, 7, 20, 1, "120V", "Split Source").await;
+    let src_retire = add_breaker(&src_panel_id, 9, 15, 1, "120V", "Retire Source").await;
+    let src_240 = add_breaker(&src_panel_id, 2, 30, 2, "240V", "240V Dryer").await;
+
+    let (s, floor) = api_json(&app, &cookie, Method::POST, "/api/floors", Some(json!({ "name": "Main" }))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap().to_string();
+
+    let add_fixture = |breaker_id: &str, name: &str, ftype: &str, x: f64| {
+        let body = json!({
+            "breaker_id": breaker_id,
+            "name": name,
+            "fixture_type": ftype,
+            "x": x,
+            "y": 50.0
+        });
+        let fid = floor_id.clone();
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let (status, dto) = api_json(&app, &cookie, Method::POST, &format!("/api/floors/{fid}/fixtures"), Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED, "fixture creation failed: {dto}");
+            dto["id"].as_str().unwrap().to_string()
+        }
+    };
+
+    let add_acc = |fixture_id: &str, name: &str, amps: f64, qty: i64, duty: &str| {
+        let body = json!({
+            "name": name,
+            "category": "other",
+            "amps": amps,
+            "quantity": qty,
+            "duty_cycle": duty
+        });
+        let fxid = fixture_id.to_string();
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let (status, dto) = api_json(&app, &cookie, Method::POST, &format!("/api/fixtures/{fxid}/accessories"), Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED, "accessory creation failed: {dto}");
+        }
+    };
+
+    // Move source: 1 light (0.5A continuous) + 1 outlet w/ 10A continuous + 4A intermittent + 2x 3A temporary
+    // -> continuous=10.5, intermittent=4.0, temporary=6.0, max_temporary=3.0 (single-unit!),
+    //    estimated=17.5, nec_design=20.13 (10.5*1.25 + 4 + 3 = 20.125), connected_peak=20.5
+    let fx_move_outlet = add_fixture(&src_move, "Move Outlet", "outlet", 10.0).await;
+    add_fixture(&src_move, "Move Light", "light", 20.0).await;
+    add_acc(&fx_move_outlet, "Space Heater", 10.0, 1, "continuous").await;
+    add_acc(&fx_move_outlet, "Fridge", 4.0, 1, "intermittent").await;
+    add_acc(&fx_move_outlet, "Small Tool", 3.0, 2, "temporary").await;
+
+    // Merge sources: temporary 10A x2 (total 20A, single-unit 10A) + temporary 12A x1 (total 12A, single-unit 12A)
+    // -> temporary=32.0, max_temporary=12.0, estimated=12.0, connected_peak=32.0
+    let fx_merge_a = add_fixture(&src_merge_a, "Merge Outlet A", "outlet", 30.0).await;
+    add_acc(&fx_merge_a, "Toaster", 10.0, 2, "temporary").await;
+    let fx_merge_b = add_fixture(&src_merge_b, "Merge Outlet B", "outlet", 40.0).await;
+    add_acc(&fx_merge_b, "Kettle", 12.0, 1, "temporary").await;
+
+    // Split source: two fixtures with distinct continuous loads
+    let fx_split_1 = add_fixture(&src_split, "Split Outlet 1", "outlet", 50.0).await;
+    add_acc(&fx_split_1, "TV", 2.5, 1, "continuous").await;
+    let fx_split_2 = add_fixture(&src_split, "Split Outlet 2", "outlet", 60.0).await;
+    add_acc(&fx_split_2, "Workstation", 5.5, 1, "continuous").await;
+
+    // Retire source: should contribute 0A when retired
+    let fx_retire = add_fixture(&src_retire, "Retired Outlet", "outlet", 70.0).await;
+    add_acc(&fx_retire, "Old Lamp", 1.5, 1, "continuous").await;
+
+    // 240V outlet mapped onto a 1-pole 120V target breaker to verify fixture_voltage_mismatch warning
+    add_fixture(&src_240, "Dryer Receptacle", "outlet_240v", 80.0).await;
+
+    // Create upgrade plan
+    let (s, upgrade) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/upgrades",
+        Some(json!({
+            "name": "Upgrade Load Proj",
+            "source_panel_id": src_panel_id,
+            "target_panel": {
+                "name": "Planned 200A",
+                "bus_type": "main_breaker",
+                "breaker_style": "toggle",
+                "column_layout": "odd_even",
+                "phase_layout": "alternating_rows",
+                "total_slots": 40,
+                "main_amperage": 200
+            }
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let upgrade_id = upgrade["id"].as_str().unwrap().to_string();
+    let tgt_panel_id = upgrade["target_panel"]["id"].as_str().unwrap().to_string();
+
+    // Target move breaker is 15A so 17.5A projected load triggers circuit_overload
+    let tgt_move = add_breaker(&tgt_panel_id, 1, 15, 1, "120V", "Target Move").await;
+    let tgt_merge = add_breaker(&tgt_panel_id, 3, 20, 1, "120V", "Target Merge").await;
+    let tgt_split_1 = add_breaker(&tgt_panel_id, 5, 20, 1, "120V", "Target Split 1").await;
+    let tgt_split_2 = add_breaker(&tgt_panel_id, 7, 20, 1, "120V", "Target Split 2").await;
+    let tgt_240_wrong = add_breaker(&tgt_panel_id, 9, 20, 1, "120V", "Target Wrong 1P").await;
+
+    // Map circuits (split initially has no overrides)
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/mappings"),
+        Some(json!({
+            "mappings": [
+                { "source_breaker_id": src_move, "target_breaker_id": tgt_move, "action": "move", "cutover_notes": "" },
+                { "source_breaker_id": src_merge_a, "target_breaker_id": tgt_merge, "action": "merge", "cutover_notes": "" },
+                { "source_breaker_id": src_merge_b, "target_breaker_id": tgt_merge, "action": "merge", "cutover_notes": "" },
+                { "source_breaker_id": src_split, "target_breaker_id": tgt_split_1, "action": "split", "cutover_notes": "" },
+                { "source_breaker_id": src_split, "target_breaker_id": tgt_split_2, "action": "split", "cutover_notes": "" },
+                { "source_breaker_id": src_retire, "target_breaker_id": null, "action": "retire", "cutover_notes": "" },
+                { "source_breaker_id": src_240, "target_breaker_id": tgt_240_wrong, "action": "move", "cutover_notes": "" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let find_breaker = |panel: &Value, id: &str| {
+        panel["breakers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == id)
+            .unwrap()
+            .clone()
+    };
+
+    // 1. Move (1->1) + Merge (2->1) + Split before overrides + Warnings via upgrade & panel endpoints
+    let (s, upg_detail) = api_json(&app, &cookie, Method::GET, &format!("/api/upgrades/{upgrade_id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, tgt_panel_dto) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    for panel_dto in [&upg_detail["target_panel"], &tgt_panel_dto] {
+        let bm = find_breaker(panel_dto, &tgt_move);
+        assert_eq!(bm["continuous_load_amps"], 10.5);
+        assert_eq!(bm["intermittent_load_amps"], 4.0);
+        assert_eq!(bm["temporary_load_amps"], 6.0);
+        assert_eq!(bm["max_temporary_amps"], 3.0);
+        assert_eq!(bm["estimated_load_amps"], 17.5);
+        assert_eq!(bm["nec_design_amps"], 20.13);
+        assert_eq!(bm["connected_peak_amps"], 20.5);
+        assert_eq!(bm["outlet_accessory_count"], 3);
+        assert_eq!(bm["linked_fixture_count"], 2);
+
+        let bg = find_breaker(panel_dto, &tgt_merge);
+        assert_eq!(bg["temporary_load_amps"], 32.0);
+        assert_eq!(bg["max_temporary_amps"], 12.0);
+        assert_eq!(bg["estimated_load_amps"], 12.0);
+        assert_eq!(bg["connected_peak_amps"], 32.0);
+        assert_eq!(bg["outlet_accessory_count"], 2);
+        assert_eq!(bg["linked_fixture_count"], 2);
+
+        // Split targets show 0A before fixture overrides are assigned
+        assert_eq!(find_breaker(panel_dto, &tgt_split_1)["estimated_load_amps"], 0.0);
+        assert_eq!(find_breaker(panel_dto, &tgt_split_2)["estimated_load_amps"], 0.0);
+
+        let warnings = panel_dto["warnings"].as_array().unwrap();
+        assert!(
+            warnings.iter().any(|w| w["code"] == "circuit_overload" && w["breaker_id"] == tgt_move),
+            "expected circuit_overload warning on planned move breaker: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w["code"] == "fixture_voltage_mismatch" && w["breaker_id"] == tgt_240_wrong),
+            "expected fixture_voltage_mismatch warning on planned 1P breaker: {warnings:?}"
+        );
+    }
+
+    // Check GET /api/breakers/{id}/loads for move & merge targets
+    let (s, move_loads) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{tgt_move}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(move_loads["continuous_load_amps"], 10.5);
+    assert_eq!(move_loads["intermittent_load_amps"], 4.0);
+    assert_eq!(move_loads["temporary_load_amps"], 6.0);
+    assert_eq!(move_loads["max_temporary_amps"], 3.0);
+    assert_eq!(move_loads["estimated_load_amps"], 17.5);
+    assert_eq!(move_loads["nec_design_amps"], 20.13);
+    assert_eq!(move_loads["connected_peak_amps"], 20.5);
+    assert_eq!(move_loads["outlet_accessory_count"], 3);
+    assert_eq!(move_loads["fixtures"].as_array().unwrap().len(), 2);
+
+    let (s, merge_loads) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{tgt_merge}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(merge_loads["temporary_load_amps"], 32.0);
+    assert_eq!(merge_loads["max_temporary_amps"], 12.0);
+    assert_eq!(merge_loads["estimated_load_amps"], 12.0);
+    assert_eq!(merge_loads["connected_peak_amps"], 32.0);
+    assert_eq!(merge_loads["fixtures"].as_array().unwrap().len(), 2);
+
+    // 2. Overview must NOT include overloaded breakers from a planned panel
+    let (s, overview) = api_json(&app, &cookie, Method::GET, "/api/overview", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let over = overview["electrical"]["overloaded_breakers"].as_array().unwrap();
+    assert!(
+        over.iter().all(|b| b["panel_id"] != tgt_panel_id),
+        "planned panel breaker should not appear in overview overloads: {over:?}"
+    );
+
+    // 3. Assign split fixture overrides -> loads appear on respective target breakers
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/fixture-overrides"),
+        Some(json!({
+            "overrides": [
+                { "fixture_id": fx_split_1, "target_breaker_id": tgt_split_1 },
+                { "fixture_id": fx_split_2, "target_breaker_id": tgt_split_2 }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, tgt_after_ov) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(find_breaker(&tgt_after_ov, &tgt_split_1)["estimated_load_amps"], 2.5);
+    assert_eq!(find_breaker(&tgt_after_ov, &tgt_split_2)["estimated_load_amps"], 5.5);
+
+    let (s, split1_loads) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{tgt_split_1}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(split1_loads["estimated_load_amps"], 2.5);
+    assert_eq!(split1_loads["fixtures"][0]["fixture_id"], fx_split_1);
+
+    // Remove tgt_split_2 from split mapping (change back to move -> tgt_split_1)
+    // Stale override for fx_split_2 -> tgt_split_2 must NOT leak load onto tgt_split_2
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/mappings"),
+        Some(json!({
+            "mappings": [
+                { "source_breaker_id": src_split, "target_breaker_id": tgt_split_1, "action": "move", "cutover_notes": "" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, tgt_after_unsplit) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(find_breaker(&tgt_after_unsplit, &tgt_split_1)["estimated_load_amps"], 8.0);
+    assert_eq!(find_breaker(&tgt_after_unsplit, &tgt_split_2)["estimated_load_amps"], 0.0);
+
+    // Re-add split mapping to verify stale override case specifically
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/mappings"),
+        Some(json!({
+            "mappings": [
+                { "source_breaker_id": src_split, "target_breaker_id": tgt_split_1, "action": "split", "cutover_notes": "" },
+                { "source_breaker_id": src_split, "target_breaker_id": tgt_split_2, "action": "split", "cutover_notes": "" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    // Point override for fx_split_2 at tgt_move (an unrelated target breaker) -> must be ignored
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/fixture-overrides"),
+        Some(json!({
+            "overrides": [
+                { "fixture_id": fx_split_2, "target_breaker_id": tgt_move }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, tgt_stale_ov) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(find_breaker(&tgt_stale_ov, &tgt_move)["estimated_load_amps"], 17.5);
+    assert_eq!(find_breaker(&tgt_stale_ov, &tgt_split_2)["estimated_load_amps"], 0.0);
+
+    // Restore valid split override for cutover
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/fixture-overrides"),
+        Some(json!({
+            "overrides": [
+                { "fixture_id": fx_split_2, "target_breaker_id": tgt_split_2 }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // 4. Cutover preserves exact loads (no double-counting); revert restores projected loads
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}"),
+        Some(json!({ "name": "Upgrade Load Proj", "status": "ready" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/upgrades/{upgrade_id}/cutover"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, active_tgt) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(active_tgt["status"], "active");
+    assert_eq!(find_breaker(&active_tgt, &tgt_move)["estimated_load_amps"], 17.5);
+    assert_eq!(find_breaker(&active_tgt, &tgt_merge)["max_temporary_amps"], 12.0);
+    assert_eq!(find_breaker(&active_tgt, &tgt_split_1)["estimated_load_amps"], 2.5);
+    assert_eq!(find_breaker(&active_tgt, &tgt_split_2)["estimated_load_amps"], 5.5);
+
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/upgrades/{upgrade_id}/revert"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, reverted_tgt) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(reverted_tgt["status"], "planned");
+    assert_eq!(find_breaker(&reverted_tgt, &tgt_move)["estimated_load_amps"], 17.5);
+    let (_, reverted_src) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{src_panel_id}"), None).await;
+    assert_eq!(find_breaker(&reverted_src, &src_move)["estimated_load_amps"], 17.5);
+
+    // 5. Cancelling the upgrade clears projected loads on the planned target panel
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}"),
+        Some(json!({ "name": "Upgrade Load Proj", "status": "cancelled" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, cancelled_tgt) = api_json(&app, &cookie, Method::GET, &format!("/api/panels/{tgt_panel_id}"), None).await;
+    assert_eq!(find_breaker(&cancelled_tgt, &tgt_move)["estimated_load_amps"], 0.0);
+    assert_eq!(find_breaker(&cancelled_tgt, &tgt_move)["linked_fixture_count"], 0);
+    assert_eq!(find_breaker(&cancelled_tgt, &tgt_merge)["estimated_load_amps"], 0.0);
+    assert_eq!(cancelled_tgt["warnings"].as_array().unwrap().len(), 0);
+
+    let (s, cancelled_loads) = api_json(&app, &cookie, Method::GET, &format!("/api/breakers/{tgt_move}/loads"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(cancelled_loads["estimated_load_amps"], 0.0);
+    assert_eq!(cancelled_loads["fixtures"].as_array().unwrap().len(), 0);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

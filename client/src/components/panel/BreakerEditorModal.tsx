@@ -1034,9 +1034,19 @@ export function BreakerEditorModal({
                 Confirm Breaker Deletion
               </div>
               <p className="mb-2">
-                Deleting <strong>{breaker.label || 'this breaker'}</strong> will unlink{' '}
-                <strong>{breaker.linked_fixture_count}</strong> floor-plan fixtures and{' '}
-                <strong>{breaker.linked_accessory_count}</strong> panel accessories.
+                {panel.status === 'planned' ? (
+                  <>
+                    Deleting <strong>{breaker.label || 'this breaker'}</strong> will remove its
+                    upgrade circuit mappings and unlink{' '}
+                    <strong>{breaker.linked_accessory_count}</strong> panel accessories.
+                  </>
+                ) : (
+                  <>
+                    Deleting <strong>{breaker.label || 'this breaker'}</strong> will unlink{' '}
+                    <strong>{breaker.linked_fixture_count}</strong> floor-plan fixtures and{' '}
+                    <strong>{breaker.linked_accessory_count}</strong> panel accessories.
+                  </>
+                )}
               </p>
               <div className="flex gap-2">
                 <button
