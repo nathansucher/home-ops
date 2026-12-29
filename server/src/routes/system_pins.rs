@@ -586,7 +586,7 @@ pub async fn get_timeline(
             SELECT p.id, p.title, p.category, p.completed_at, p.target_end_date,
                    p.updated_at, p.permit_number,
                    COALESCE((
-                       SELECT SUM(pe.amount_cents)
+                       SELECT SUM(pe.amount_cents * pe.quantity)
                        FROM project_expenses pe
                        WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')
                    ), 0) AS spent_cents
@@ -627,7 +627,7 @@ pub async fn get_timeline(
         let expense_rows = sqlx::query_as::<_, TimelineProjectExpenseRow>(
             r#"
             SELECT pe.id, pe.project_id, p.title AS project_title,
-                   pe.title, pe.vendor, pe.amount_cents, pe.incurred_date, pe.created_at
+                   pe.title, pe.vendor, (pe.amount_cents * pe.quantity) AS amount_cents, pe.incurred_date, pe.created_at
             FROM project_expenses pe
             JOIN projects p ON p.id = pe.project_id
             WHERE p.status NOT IN ('completed', 'cancelled')

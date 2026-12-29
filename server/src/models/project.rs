@@ -32,6 +32,12 @@ pub const VALID_EXPENSE_STATUSES: &[&str] = &["planned", "ordered", "purchased",
 
 pub const VALID_PHOTO_STAGES: &[&str] = &["before", "during", "in_wall", "after", "receipt"];
 
+pub const MAX_EXPENSE_QUANTITY: i64 = 100_000;
+
+pub fn default_expense_quantity() -> i64 {
+    1
+}
+
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct ProjectRow {
     pub id: String,
@@ -111,6 +117,7 @@ pub struct ProjectExpenseDto {
     pub title: String,
     pub expense_type: String,
     pub amount_cents: i64,
+    pub quantity: i64,
     pub vendor: String,
     pub url: String,
     pub incurred_date: Option<String>,
@@ -219,6 +226,8 @@ pub struct UpsertProjectExpensePayload {
     #[serde(default = "default_expense_type")]
     pub expense_type: String,
     pub amount_cents: i64,
+    #[serde(default = "default_expense_quantity")]
+    pub quantity: i64,
     #[serde(default)]
     pub vendor: String,
     #[serde(default)]

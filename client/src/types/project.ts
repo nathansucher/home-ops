@@ -75,6 +75,7 @@ export interface ProjectExpense {
   title: string;
   expense_type: ExpenseType;
   amount_cents: number;
+  quantity: number;
   vendor: string;
   url: string;
   incurred_date: string | null;
@@ -133,6 +134,7 @@ export interface UpsertProjectExpensePayload {
   title: string;
   expense_type: ExpenseType;
   amount_cents: number;
+  quantity: number;
   vendor: string;
   url: string;
   incurred_date: string | null;
