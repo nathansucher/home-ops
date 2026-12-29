@@ -564,13 +564,16 @@ async fn projects_overview_search_and_backup_round_trip() {
         .unwrap();
 
     // Expenses: purchased 100000, ordered 25000 -> spent 125000; planned 30000; quoted 500000
-    for (title, status, amount) in [
-        ("Wire", "purchased", 100000),
-        ("Subpanel", "ordered", 25000),
-        ("Lumber", "planned", 30000),
-        ("Electrician Bid", "quoted", 500000),
+    let mut created_expense_ids: std::collections::HashMap<&str, String> =
+        std::collections::HashMap::new();
+    for (title, status, amount, url) in [
+        ("Wire", "purchased", 100000, ""),
+        ("Subpanel", "ordered", 25000, "https://example.com/subpanel"),
+        ("Lumber", "planned", 30000, ""),
+        ("Electrician Bid", "quoted", 500000, ""),
     ] {
-        app.clone()
+        let exp_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
@@ -583,7 +586,8 @@ async fn projects_overview_search_and_backup_round_trip() {
                             "title": title,
                             "expense_type": "materials",
                             "status": status,
-                            "amount_cents": amount
+                            "amount_cents": amount,
+                            "url": url
                         })
                         .to_string(),
                     ))
@@ -591,7 +595,65 @@ async fn projects_overview_search_and_backup_round_trip() {
             )
             .await
             .unwrap();
+        assert_eq!(exp_resp.status(), StatusCode::CREATED);
+        let exp_json = body_json(exp_resp).await;
+        created_expense_ids.insert(title, exp_json["id"].as_str().unwrap().to_string());
     }
+
+    // Update Wire expense URL via PUT
+    let wire_id = &created_expense_ids["Wire"];
+    let upd_exp_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/api/project-expenses/{wire_id}"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-requested-with", "fetch")
+                .body(Body::from(
+                    json!({
+                        "title": "Wire",
+                        "expense_type": "materials",
+                        "status": "purchased",
+                        "amount_cents": 100000,
+                        "url": "https://example.com/wire-spool"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upd_exp_resp.status(), StatusCode::OK);
+    let upd_exp_json = body_json(upd_exp_resp).await;
+    assert_eq!(upd_exp_json["url"], "https://example.com/wire-spool");
+
+    // Reject non-http(s) expense URL
+    let bad_url_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/projects/{proj_id}/expenses"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-requested-with", "fetch")
+                .body(Body::from(
+                    json!({
+                        "title": "Bad Link Item",
+                        "expense_type": "materials",
+                        "status": "planned",
+                        "amount_cents": 1000,
+                        "url": "javascript:alert(1)"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_url_resp.status(), StatusCode::BAD_REQUEST);
 
     // Upload project in-wall photo
     let p_photo = multipart_file_body(
@@ -638,6 +700,21 @@ async fn projects_overview_search_and_backup_round_trip() {
     assert_eq!(detail["project"]["quoted_cents"], 500000);
     assert_eq!(detail["project"]["photo_count"], 1);
     assert_eq!(detail["photos"][0]["stage"], "in_wall");
+    let detail_expenses = detail["expenses"].as_array().unwrap();
+    assert_eq!(
+        detail_expenses
+            .iter()
+            .find(|e| e["title"] == "Subpanel")
+            .unwrap()["url"],
+        "https://example.com/subpanel"
+    );
+    assert_eq!(
+        detail_expenses
+            .iter()
+            .find(|e| e["title"] == "Wire")
+            .unwrap()["url"],
+        "https://example.com/wire-spool"
+    );
 
     // Verify overview
     let ov = body_json(
@@ -752,8 +829,107 @@ async fn projects_overview_search_and_backup_round_trip() {
     .await;
     assert_eq!(restored_detail["project"]["spent_cents"], 125000);
     assert_eq!(restored_detail["photos"].as_array().unwrap().len(), 1);
+    let restored_expenses = restored_detail["expenses"].as_array().unwrap();
+    assert_eq!(
+        restored_expenses
+            .iter()
+            .find(|e| e["title"] == "Subpanel")
+            .unwrap()["url"],
+        "https://example.com/subpanel"
+    );
+    assert_eq!(
+        restored_expenses
+            .iter()
+            .find(|e| e["title"] == "Wire")
+            .unwrap()["url"],
+        "https://example.com/wire-spool"
+    );
     let restored_photo = restored_detail["photos"][0]["file_path"].as_str().unwrap();
     assert!(restore_dir.join("uploads").join(restored_photo).exists());
+
+    // Verify backward compatibility with older backup omitting project_expenses.url
+    let legacy_exp_json = json!({
+        "schema_version": 1,
+        "exported_at": "2026-01-01T00:00:00Z",
+        "panels": [],
+        "breakers": [],
+        "breaker_slots": [],
+        "panel_accessories": [],
+        "floors": [],
+        "rooms": [],
+        "fixtures": [],
+        "projects": [{
+            "id": "legacy-proj-1",
+            "title": "Legacy Project",
+            "description": "",
+            "category": "general",
+            "status": "planning",
+            "priority": "normal",
+            "budget_cents": null,
+            "target_start_date": null,
+            "target_end_date": null,
+            "completed_at": null,
+            "contractor_name": "",
+            "contractor_contact": "",
+            "permit_number": "",
+            "permit_status": "none",
+            "floor_id": null,
+            "room_id": null,
+            "panel_upgrade_id": null,
+            "notes": "",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        }],
+        "project_expenses": [{
+            "id": "legacy-exp-1",
+            "project_id": "legacy-proj-1",
+            "title": "Legacy Item",
+            "expense_type": "materials",
+            "amount_cents": 5000,
+            "vendor": "",
+            "incurred_date": null,
+            "status": "planned",
+            "notes": "",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        }]
+    });
+    let legacy_exp_body = multipart_file_body(
+        b,
+        "legacy-exp.json",
+        "application/json",
+        legacy_exp_json.to_string().as_bytes(),
+        &[],
+    );
+    let legacy_exp_resp = app2
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie2)
+                .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+                .header("x-requested-with", "fetch")
+                .body(Body::from(legacy_exp_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy_exp_resp.status(), StatusCode::OK);
+    let legacy_detail = body_json(
+        app2.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/projects/legacy-proj-1")
+                    .header(header::COOKIE, &cookie2)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(legacy_detail["expenses"][0]["url"], "");
 
     // Verify backward compatibility with v1 JSON backup omitting new arrays
     let v1_json = json!({

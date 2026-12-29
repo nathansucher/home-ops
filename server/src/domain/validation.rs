@@ -2,6 +2,7 @@ use crate::error::AppError;
 
 pub const MAX_NAME_LEN: usize = 200;
 pub const MAX_NOTES_LEN: usize = 10_000;
+pub const MAX_URL_LEN: usize = 2048;
 pub const MAX_POINTS_COUNT: usize = 256;
 pub const MAX_COORD_ABS: f64 = 100_000.0;
 pub const MAX_CHECKLIST_JSON_BYTES: usize = 64 * 1024;
@@ -63,4 +64,25 @@ pub fn escape_like(input: &str) -> String {
         }
     }
     out
+}
+
+pub fn validate_optional_http_url(raw: &str, field: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    validate_max_len(trimmed, MAX_URL_LEN, field)?;
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| AppError::BadRequest(format!("{field} must be a valid http(s) URL")))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(AppError::BadRequest(format!(
+            "{field} must use http:// or https://"
+        )));
+    }
+    if parsed.host_str().is_none() {
+        return Err(AppError::BadRequest(format!(
+            "{field} must be a valid http(s) URL"
+        )));
+    }
+    Ok(trimmed.to_string())
 }

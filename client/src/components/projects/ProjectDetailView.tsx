@@ -6,11 +6,13 @@ import {
   CheckSquare,
   DollarSign,
   Edit2,
+  ExternalLink,
   Layers,
   Plus,
   Square,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   createProjectExpense,
@@ -20,6 +22,7 @@ import {
   deleteProjectPhoto,
   deleteProjectTask,
   getProject,
+  updateProjectExpense,
   updateProjectTask,
   uploadProjectPhoto,
 } from '../../api/projects';
@@ -33,6 +36,7 @@ import {
   PROJECT_STATUS_LABELS,
   PhotoStage,
   ProjectDetail,
+  ProjectExpense,
   ProjectTask,
 } from '../../types/project';
 import { formatCurrencyCents, parseCurrencyToCents, todayIsoDate } from '../../utils/format';
@@ -50,6 +54,17 @@ interface ProjectDetailViewProps {
 }
 
 const PHOTO_STAGES = Object.keys(PHOTO_STAGE_LABELS) as PhotoStage[];
+
+function safeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export function ProjectDetailView({
   projectId,
@@ -70,12 +85,14 @@ export function ProjectDetailView({
   const [newTaskPhase, setNewTaskPhase] = useState('');
   const [newTaskDue, setNewTaskDue] = useState('');
 
-  // Expense quick-add
+  // Expense quick-add / edit
+  const [editingExpense, setEditingExpense] = useState<ProjectExpense | null>(null);
   const [expTitle, setExpTitle] = useState('');
   const [expType, setExpType] = useState<ExpenseType>('materials');
   const [expStatus, setExpStatus] = useState<ExpenseStatus>('purchased');
   const [expAmount, setExpAmount] = useState('');
   const [expVendor, setExpVendor] = useState('');
+  const [expUrl, setExpUrl] = useState('');
   const [expDate, setExpDate] = useState(todayIsoDate());
 
   // Photo upload
@@ -101,9 +118,21 @@ export function ProjectDetailView({
     }
   }, [projectId]);
 
+  const resetExpenseForm = useCallback(() => {
+    setEditingExpense(null);
+    setExpTitle('');
+    setExpType('materials');
+    setExpStatus('purchased');
+    setExpAmount('');
+    setExpVendor('');
+    setExpUrl('');
+    setExpDate(todayIsoDate());
+  }, []);
+
   useEffect(() => {
+    resetExpenseForm();
     void loadDetail();
-  }, [loadDetail]);
+  }, [loadDetail, resetExpenseForm]);
 
   async function handleDeleteProject() {
     if (!detail) return;
@@ -167,7 +196,19 @@ export function ProjectDetailView({
     }
   }
 
-  async function handleAddExpense(e: FormEvent) {
+  function handleStartEditExpense(ex: ProjectExpense) {
+    setEditingExpense(ex);
+    setExpTitle(ex.title);
+    setExpType(ex.expense_type);
+    setExpStatus(ex.status);
+    setExpAmount((ex.amount_cents / 100).toFixed(2));
+    setExpVendor(ex.vendor);
+    setExpUrl(ex.url);
+    setExpDate(ex.incurred_date ?? '');
+    setError(null);
+  }
+
+  async function handleSaveExpense(e: FormEvent) {
     e.preventDefault();
     const amountCents = parseCurrencyToCents(expAmount);
     if (!expTitle.trim() || amountCents == null) {
@@ -176,27 +217,52 @@ export function ProjectDetailView({
     }
     setError(null);
     try {
-      await createProjectExpense(projectId, {
-        title: expTitle.trim(),
-        expense_type: expType,
-        status: expStatus,
-        amount_cents: amountCents,
-        vendor: expVendor.trim(),
-        incurred_date: expDate || null,
-        notes: '',
-      });
-      setExpTitle('');
-      setExpAmount('');
-      setExpVendor('');
+      if (editingExpense) {
+        await updateProjectExpense(editingExpense.id, {
+          title: expTitle.trim(),
+          expense_type: expType,
+          status: expStatus,
+          amount_cents: amountCents,
+          vendor: expVendor.trim(),
+          url: expUrl.trim(),
+          incurred_date: expDate || null,
+          notes: editingExpense.notes,
+        });
+        resetExpenseForm();
+      } else {
+        await createProjectExpense(projectId, {
+          title: expTitle.trim(),
+          expense_type: expType,
+          status: expStatus,
+          amount_cents: amountCents,
+          vendor: expVendor.trim(),
+          url: expUrl.trim(),
+          incurred_date: expDate || null,
+          notes: '',
+        });
+        setExpTitle('');
+        setExpAmount('');
+        setExpVendor('');
+        setExpUrl('');
+      }
       await loadDetail();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to add expense.');
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : editingExpense
+            ? 'Failed to update expense.'
+            : 'Failed to add expense.'
+      );
     }
   }
 
   async function handleDeleteExpense(expenseId: string) {
     try {
       await deleteProjectExpense(expenseId);
+      if (editingExpense?.id === expenseId) {
+        resetExpenseForm();
+      }
       await loadDetail();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete expense.');
@@ -525,7 +591,7 @@ export function ProjectDetailView({
           </div>
 
           {!readOnly && (
-          <form onSubmit={handleAddExpense} className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6">
+          <form onSubmit={handleSaveExpense} className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6">
             <input
               type="text"
               required
@@ -565,25 +631,51 @@ export function ProjectDetailView({
               placeholder="Amount ($)"
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
             />
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add
-            </button>
+            {editingExpense ? (
+              <div className="flex gap-1.5">
+                <button
+                  type="submit"
+                  className="inline-flex flex-1 items-center justify-center rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={resetExpenseForm}
+                  title="Cancel editing"
+                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 px-2 py-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            )}
             <input
               type="text"
               value={expVendor}
               onChange={(e) => setExpVendor(e.target.value)}
               placeholder="Vendor (optional)"
-              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-3 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
             />
             <input
               type="date"
               value={expDate}
               onChange={(e) => setExpDate(e.target.value)}
-              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-3 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="url"
+              value={expUrl}
+              onChange={(e) => setExpUrl(e.target.value)}
+              placeholder="Link / URL (optional, https://...)"
+              className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
             />
           </form>
           )}
@@ -605,30 +697,61 @@ export function ProjectDetailView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {expenses.map((ex) => (
-                    <tr key={ex.id}>
-                      <td className="py-2 pr-3 font-medium">{ex.title}</td>
-                      <td className="py-2 pr-3 capitalize text-slate-500">{ex.expense_type}</td>
-                      <td className="py-2 pr-3 capitalize text-slate-500">{ex.status}</td>
-                      <td className="py-2 pr-3 text-slate-500">{ex.vendor || '—'}</td>
-                      <td className="py-2 pr-3 text-slate-500">{ex.incurred_date || '—'}</td>
-                      <td className="py-2 pr-3 text-right font-mono font-medium">
-                        {formatCurrencyCents(ex.amount_cents)}
-                      </td>
-                      <td className="py-2 text-right">
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteExpense(ex.id)}
-                            className="rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
-                            title="Delete expense"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {expenses.map((ex) => {
+                    const safeUrl = ex.url ? safeHttpUrl(ex.url) : null;
+                    return (
+                      <tr
+                        key={ex.id}
+                        className={editingExpense?.id === ex.id ? 'bg-amber-500/5' : undefined}
+                      >
+                        <td className="py-2 pr-3 font-medium">
+                          {safeUrl ? (
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={safeUrl}
+                              className="inline-flex items-center gap-1 text-sky-600 hover:underline dark:text-sky-400"
+                            >
+                              <span>{ex.title}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0" />
+                            </a>
+                          ) : (
+                            ex.title
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 capitalize text-slate-500">{ex.expense_type}</td>
+                        <td className="py-2 pr-3 capitalize text-slate-500">{ex.status}</td>
+                        <td className="py-2 pr-3 text-slate-500">{ex.vendor || '—'}</td>
+                        <td className="py-2 pr-3 text-slate-500">{ex.incurred_date || '—'}</td>
+                        <td className="py-2 pr-3 text-right font-mono font-medium">
+                          {formatCurrencyCents(ex.amount_cents)}
+                        </td>
+                        <td className="py-2 text-right">
+                          {!readOnly && (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditExpense(ex)}
+                                className="rounded p-1 text-slate-400 hover:bg-amber-500/10 hover:text-amber-500"
+                                title="Edit expense"
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExpense(ex.id)}
+                                className="rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
+                                title="Delete expense"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
