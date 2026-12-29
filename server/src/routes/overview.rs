@@ -184,7 +184,7 @@ pub async fn get_overview(
         SELECT
             COALESCE(SUM(COALESCE(p.budget_cents, 0)), 0) AS total_budget_cents,
             COALESCE((
-                SELECT SUM(pe.amount_cents)
+                SELECT SUM(pe.amount_cents * pe.quantity)
                 FROM project_expenses pe
                 JOIN projects p2 ON p2.id = pe.project_id
                 WHERE p2.status IN ('planning', 'in_progress', 'on_hold')
@@ -209,9 +209,9 @@ pub async fn get_overview(
             p.notes,
             (SELECT COUNT(*) FROM project_tasks pt WHERE pt.project_id = p.id) AS task_count,
             (SELECT COUNT(*) FROM project_tasks pt WHERE pt.project_id = p.id AND pt.is_completed = 1) AS completed_task_count,
-            COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')), 0) AS spent_cents,
-            COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'planned'), 0) AS planned_cents,
-            COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'quoted'), 0) AS quoted_cents,
+            COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')), 0) AS spent_cents,
+            COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'planned'), 0) AS planned_cents,
+            COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'quoted'), 0) AS quoted_cents,
             (SELECT COUNT(*) FROM project_photos pp WHERE pp.project_id = p.id) AS photo_count,
             p.created_at, p.updated_at
         FROM projects p
@@ -572,7 +572,7 @@ pub async fn get_spend_analytics(
         r#"
         SELECT COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.created_at) AS date_str,
                p.category AS category,
-               pe.amount_cents AS amount_cents
+               (pe.amount_cents * pe.quantity) AS amount_cents
         FROM project_expenses pe
         JOIN projects p ON p.id = pe.project_id
         WHERE pe.status IN ('purchased', 'ordered')

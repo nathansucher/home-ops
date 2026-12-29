@@ -563,14 +563,14 @@ async fn projects_overview_search_and_backup_round_trip() {
         .await
         .unwrap();
 
-    // Expenses: purchased 100000, ordered 25000 -> spent 125000; planned 30000; quoted 500000
+    // Expenses: Wire 50000x2=100000 (updated below), Subpanel 12500x2=25000 -> spent 125000; planned 30000; quoted 500000
     let mut created_expense_ids: std::collections::HashMap<&str, String> =
         std::collections::HashMap::new();
-    for (title, status, amount, url) in [
-        ("Wire", "purchased", 100000, ""),
-        ("Subpanel", "ordered", 25000, "https://example.com/subpanel"),
-        ("Lumber", "planned", 30000, ""),
-        ("Electrician Bid", "quoted", 500000, ""),
+    for (title, status, amount, quantity, url) in [
+        ("Wire", "purchased", 100000, 1, ""),
+        ("Subpanel", "ordered", 12500, 2, "https://example.com/subpanel"),
+        ("Lumber", "planned", 30000, 1, ""),
+        ("Electrician Bid", "quoted", 500000, 1, ""),
     ] {
         let exp_resp = app
             .clone()
@@ -587,6 +587,7 @@ async fn projects_overview_search_and_backup_round_trip() {
                             "expense_type": "materials",
                             "status": status,
                             "amount_cents": amount,
+                            "quantity": quantity,
                             "url": url
                         })
                         .to_string(),
@@ -600,7 +601,7 @@ async fn projects_overview_search_and_backup_round_trip() {
         created_expense_ids.insert(title, exp_json["id"].as_str().unwrap().to_string());
     }
 
-    // Update Wire expense URL via PUT
+    // Update Wire expense unit price, quantity, and URL via PUT
     let wire_id = &created_expense_ids["Wire"];
     let upd_exp_resp = app
         .clone()
@@ -616,7 +617,8 @@ async fn projects_overview_search_and_backup_round_trip() {
                         "title": "Wire",
                         "expense_type": "materials",
                         "status": "purchased",
-                        "amount_cents": 100000,
+                        "amount_cents": 50000,
+                        "quantity": 2,
                         "url": "https://example.com/wire-spool"
                     })
                     .to_string(),
@@ -627,7 +629,35 @@ async fn projects_overview_search_and_backup_round_trip() {
         .unwrap();
     assert_eq!(upd_exp_resp.status(), StatusCode::OK);
     let upd_exp_json = body_json(upd_exp_resp).await;
+    assert_eq!(upd_exp_json["quantity"], 2);
+    assert_eq!(upd_exp_json["amount_cents"], 50000);
     assert_eq!(upd_exp_json["url"], "https://example.com/wire-spool");
+
+    // Reject zero quantity
+    let bad_qty_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/projects/{proj_id}/expenses"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-requested-with", "fetch")
+                .body(Body::from(
+                    json!({
+                        "title": "Zero Qty Item",
+                        "expense_type": "materials",
+                        "status": "planned",
+                        "amount_cents": 1000,
+                        "quantity": 0
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_qty_resp.status(), StatusCode::BAD_REQUEST);
 
     // Reject non-http(s) expense URL
     let bad_url_resp = app
@@ -701,20 +731,18 @@ async fn projects_overview_search_and_backup_round_trip() {
     assert_eq!(detail["project"]["photo_count"], 1);
     assert_eq!(detail["photos"][0]["stage"], "in_wall");
     let detail_expenses = detail["expenses"].as_array().unwrap();
-    assert_eq!(
-        detail_expenses
-            .iter()
-            .find(|e| e["title"] == "Subpanel")
-            .unwrap()["url"],
-        "https://example.com/subpanel"
-    );
-    assert_eq!(
-        detail_expenses
-            .iter()
-            .find(|e| e["title"] == "Wire")
-            .unwrap()["url"],
-        "https://example.com/wire-spool"
-    );
+    let detail_subpanel = detail_expenses
+        .iter()
+        .find(|e| e["title"] == "Subpanel")
+        .unwrap();
+    assert_eq!(detail_subpanel["quantity"], 2);
+    assert_eq!(detail_subpanel["url"], "https://example.com/subpanel");
+    let detail_wire = detail_expenses
+        .iter()
+        .find(|e| e["title"] == "Wire")
+        .unwrap();
+    assert_eq!(detail_wire["quantity"], 2);
+    assert_eq!(detail_wire["url"], "https://example.com/wire-spool");
 
     // Verify overview
     let ov = body_json(
@@ -830,20 +858,18 @@ async fn projects_overview_search_and_backup_round_trip() {
     assert_eq!(restored_detail["project"]["spent_cents"], 125000);
     assert_eq!(restored_detail["photos"].as_array().unwrap().len(), 1);
     let restored_expenses = restored_detail["expenses"].as_array().unwrap();
-    assert_eq!(
-        restored_expenses
-            .iter()
-            .find(|e| e["title"] == "Subpanel")
-            .unwrap()["url"],
-        "https://example.com/subpanel"
-    );
-    assert_eq!(
-        restored_expenses
-            .iter()
-            .find(|e| e["title"] == "Wire")
-            .unwrap()["url"],
-        "https://example.com/wire-spool"
-    );
+    let restored_subpanel = restored_expenses
+        .iter()
+        .find(|e| e["title"] == "Subpanel")
+        .unwrap();
+    assert_eq!(restored_subpanel["quantity"], 2);
+    assert_eq!(restored_subpanel["url"], "https://example.com/subpanel");
+    let restored_wire = restored_expenses
+        .iter()
+        .find(|e| e["title"] == "Wire")
+        .unwrap();
+    assert_eq!(restored_wire["quantity"], 2);
+    assert_eq!(restored_wire["url"], "https://example.com/wire-spool");
     let restored_photo = restored_detail["photos"][0]["file_path"].as_str().unwrap();
     assert!(restore_dir.join("uploads").join(restored_photo).exists());
 
@@ -930,6 +956,7 @@ async fn projects_overview_search_and_backup_round_trip() {
     )
     .await;
     assert_eq!(legacy_detail["expenses"][0]["url"], "");
+    assert_eq!(legacy_detail["expenses"][0]["quantity"], 1);
 
     // Verify backward compatibility with v1 JSON backup omitting new arrays
     let v1_json = json!({

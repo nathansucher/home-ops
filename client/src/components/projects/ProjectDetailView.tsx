@@ -90,6 +90,7 @@ export function ProjectDetailView({
   const [expTitle, setExpTitle] = useState('');
   const [expType, setExpType] = useState<ExpenseType>('materials');
   const [expStatus, setExpStatus] = useState<ExpenseStatus>('purchased');
+  const [expQty, setExpQty] = useState('1');
   const [expAmount, setExpAmount] = useState('');
   const [expVendor, setExpVendor] = useState('');
   const [expUrl, setExpUrl] = useState('');
@@ -123,6 +124,7 @@ export function ProjectDetailView({
     setExpTitle('');
     setExpType('materials');
     setExpStatus('purchased');
+    setExpQty('1');
     setExpAmount('');
     setExpVendor('');
     setExpUrl('');
@@ -201,6 +203,7 @@ export function ProjectDetailView({
     setExpTitle(ex.title);
     setExpType(ex.expense_type);
     setExpStatus(ex.status);
+    setExpQty(String(ex.quantity));
     setExpAmount((ex.amount_cents / 100).toFixed(2));
     setExpVendor(ex.vendor);
     setExpUrl(ex.url);
@@ -210,6 +213,12 @@ export function ProjectDetailView({
 
   async function handleSaveExpense(e: FormEvent) {
     e.preventDefault();
+    const trimmedQty = expQty.trim();
+    const quantity = /^\d+$/.test(trimmedQty) ? Number(trimmedQty) : NaN;
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) {
+      setError('Quantity must be a whole number between 1 and 100,000.');
+      return;
+    }
     const amountCents = parseCurrencyToCents(expAmount);
     if (!expTitle.trim() || amountCents == null) {
       setError('Expense title and a valid amount are required.');
@@ -223,6 +232,7 @@ export function ProjectDetailView({
           expense_type: expType,
           status: expStatus,
           amount_cents: amountCents,
+          quantity,
           vendor: expVendor.trim(),
           url: expUrl.trim(),
           incurred_date: expDate || null,
@@ -235,12 +245,14 @@ export function ProjectDetailView({
           expense_type: expType,
           status: expStatus,
           amount_cents: amountCents,
+          quantity,
           vendor: expVendor.trim(),
           url: expUrl.trim(),
           incurred_date: expDate || null,
           notes: '',
         });
         setExpTitle('');
+        setExpQty('1');
         setExpAmount('');
         setExpVendor('');
         setExpUrl('');
@@ -591,19 +603,19 @@ export function ProjectDetailView({
           </div>
 
           {!readOnly && (
-          <form onSubmit={handleSaveExpense} className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6">
+          <form onSubmit={handleSaveExpense} className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-12">
             <input
               type="text"
               required
               value={expTitle}
               onChange={(e) => setExpTitle(e.target.value)}
               placeholder="Item / description"
-              className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-3 dark:border-slate-700 dark:bg-slate-950"
             />
             <select
               value={expType}
               onChange={(e) => setExpType(e.target.value as ExpenseType)}
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="materials">Materials</option>
               <option value="labor">Labor</option>
@@ -615,7 +627,7 @@ export function ProjectDetailView({
             <select
               value={expStatus}
               onChange={(e) => setExpStatus(e.target.value as ExpenseStatus)}
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="purchased">Purchased</option>
               <option value="ordered">Ordered</option>
@@ -623,16 +635,28 @@ export function ProjectDetailView({
               <option value="quoted">Quoted</option>
             </select>
             <input
+              type="number"
+              min={1}
+              max={100000}
+              step={1}
+              required
+              value={expQty}
+              onChange={(e) => setExpQty(e.target.value)}
+              placeholder="Qty"
+              aria-label="Quantity"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-1 dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
               type="text"
               required
               inputMode="decimal"
               value={expAmount}
               onChange={(e) => setExpAmount(e.target.value)}
-              placeholder="Amount ($)"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
+              placeholder="Unit price ($)"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
             />
             {editingExpense ? (
-              <div className="flex gap-1.5">
+              <div className="col-span-2 flex gap-1.5 sm:col-span-2">
                 <button
                   type="submit"
                   className="inline-flex flex-1 items-center justify-center rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
@@ -651,7 +675,7 @@ export function ProjectDetailView({
             ) : (
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400"
+                className="col-span-2 inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 sm:col-span-2"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add
@@ -662,20 +686,20 @@ export function ProjectDetailView({
               value={expVendor}
               onChange={(e) => setExpVendor(e.target.value)}
               placeholder="Vendor (optional)"
-              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-4 dark:border-slate-700 dark:bg-slate-950"
             />
             <input
               type="date"
               value={expDate}
               onChange={(e) => setExpDate(e.target.value)}
-              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-4 dark:border-slate-700 dark:bg-slate-950"
             />
             <input
               type="url"
               value={expUrl}
               onChange={(e) => setExpUrl(e.target.value)}
               placeholder="Link / URL (optional, https://...)"
-              className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-2 dark:border-slate-700 dark:bg-slate-950"
+              className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 outline-none focus:border-amber-500 sm:col-span-4 dark:border-slate-700 dark:bg-slate-950"
             />
           </form>
           )}
@@ -692,7 +716,9 @@ export function ProjectDetailView({
                     <th className="py-2 pr-3 font-medium">Status</th>
                     <th className="py-2 pr-3 font-medium">Vendor</th>
                     <th className="py-2 pr-3 font-medium">Date</th>
-                    <th className="py-2 pr-3 text-right font-medium">Amount</th>
+                    <th className="py-2 pr-3 text-right font-medium">Qty</th>
+                    <th className="py-2 pr-3 text-right font-medium">Unit</th>
+                    <th className="py-2 pr-3 text-right font-medium">Total</th>
                     <th className="py-2" />
                   </tr>
                 </thead>
@@ -724,8 +750,14 @@ export function ProjectDetailView({
                         <td className="py-2 pr-3 capitalize text-slate-500">{ex.status}</td>
                         <td className="py-2 pr-3 text-slate-500">{ex.vendor || '—'}</td>
                         <td className="py-2 pr-3 text-slate-500">{ex.incurred_date || '—'}</td>
-                        <td className="py-2 pr-3 text-right font-mono font-medium">
+                        <td className="py-2 pr-3 text-right font-mono text-slate-500">
+                          {ex.quantity}
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono text-slate-500">
                           {formatCurrencyCents(ex.amount_cents)}
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono font-medium">
+                          {formatCurrencyCents(ex.amount_cents * ex.quantity)}
                         </td>
                         <td className="py-2 text-right">
                           {!readOnly && (

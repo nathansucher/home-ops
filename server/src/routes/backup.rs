@@ -33,8 +33,8 @@ use crate::models::asset::{VALID_ASSET_CATEGORIES, VALID_ASSET_STATUSES, VALID_S
 use crate::models::consumable::VALID_CONSUMABLE_CATEGORIES;
 use crate::models::document::VALID_DOC_TYPES;
 use crate::models::project::{
-    VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES,
-    VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
+    default_expense_quantity, MAX_EXPENSE_QUANTITY, VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES,
+    VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES, VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
 };
 use crate::models::system_pin::{
     pin_type_allowed_for_layer, VALID_PIN_TYPES, VALID_SYSTEM_LAYERS,
@@ -422,6 +422,8 @@ pub struct BackupProjectExpense {
     pub title: String,
     pub expense_type: String,
     pub amount_cents: i64,
+    #[serde(default = "default_expense_quantity")]
+    pub quantity: i64,
     pub vendor: String,
     #[serde(default)]
     pub url: String,
@@ -1902,6 +1904,24 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
             )));
         }
         validate_max_len(pe.title.trim(), MAX_NAME_LEN, "Project expense title")?;
+        if pe.amount_cents < 0 {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' has negative amount_cents",
+                pe.id
+            )));
+        }
+        if !(1..=MAX_EXPENSE_QUANTITY).contains(&pe.quantity) {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' has invalid quantity {}",
+                pe.id, pe.quantity
+            )));
+        }
+        if pe.amount_cents.checked_mul(pe.quantity).is_none() {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' total exceeds maximum allowed value",
+                pe.id
+            )));
+        }
         validate_max_len(&pe.vendor, MAX_NAME_LEN, "Vendor")?;
         validate_optional_http_url(&pe.url, "Project expense URL")?;
         validate_max_len(&pe.notes, MAX_NOTES_LEN, "Project expense notes")?;
@@ -2785,10 +2805,10 @@ async fn apply_backup_inside_tx(
         sqlx::query(
             r#"
             INSERT INTO project_expenses (
-                id, project_id, title, expense_type, amount_cents, vendor, url,
+                id, project_id, title, expense_type, amount_cents, quantity, vendor, url,
                 incurred_date, status, notes, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&pe.id)
@@ -2796,6 +2816,7 @@ async fn apply_backup_inside_tx(
         .bind(&pe.title)
         .bind(&pe.expense_type)
         .bind(pe.amount_cents)
+        .bind(pe.quantity)
         .bind(&pe.vendor)
         .bind(pe.url.trim())
         .bind(pe.incurred_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))

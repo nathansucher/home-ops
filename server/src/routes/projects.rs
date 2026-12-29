@@ -17,8 +17,8 @@ use crate::error::AppError;
 use crate::models::project::{
     ProjectDetailDto, ProjectExpenseDto, ProjectListQuery, ProjectPhotoDto, ProjectSummaryDto,
     ProjectTaskDto, UpsertProjectExpensePayload, UpsertProjectPayload, UpsertProjectTaskPayload,
-    VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES,
-    VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
+    MAX_EXPENSE_QUANTITY, VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES,
+    VALID_PHOTO_STAGES, VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
 };
 use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
@@ -167,9 +167,9 @@ SELECT
     p.notes,
     (SELECT COUNT(*) FROM project_tasks pt WHERE pt.project_id = p.id) AS task_count,
     (SELECT COUNT(*) FROM project_tasks pt WHERE pt.project_id = p.id AND pt.is_completed = 1) AS completed_task_count,
-    COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')), 0) AS spent_cents,
-    COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'planned'), 0) AS planned_cents,
-    COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'quoted'), 0) AS quoted_cents,
+    COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')), 0) AS spent_cents,
+    COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'planned'), 0) AS planned_cents,
+    COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'quoted'), 0) AS quoted_cents,
     (SELECT COUNT(*) FROM project_photos pp WHERE pp.project_id = p.id) AS photo_count,
     p.created_at, p.updated_at
 FROM projects p
@@ -217,9 +217,9 @@ pub async fn list_projects(
             p.notes,
             (SELECT COUNT(*) FROM project_tasks pt WHERE pt.project_id = p.id) AS task_count,
             (SELECT COUNT(*) FROM project_tasks pt WHERE pt.project_id = p.id AND pt.is_completed = 1) AS completed_task_count,
-            COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')), 0) AS spent_cents,
-            COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'planned'), 0) AS planned_cents,
-            COALESCE((SELECT SUM(pe.amount_cents) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'quoted'), 0) AS quoted_cents,
+            COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status IN ('purchased', 'ordered')), 0) AS spent_cents,
+            COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'planned'), 0) AS planned_cents,
+            COALESCE((SELECT SUM(pe.amount_cents * pe.quantity) FROM project_expenses pe WHERE pe.project_id = p.id AND pe.status = 'quoted'), 0) AS quoted_cents,
             (SELECT COUNT(*) FROM project_photos pp WHERE pp.project_id = p.id) AS photo_count,
             p.created_at, p.updated_at
         FROM projects p
@@ -595,6 +595,16 @@ pub async fn create_expense(
             "amount_cents cannot be negative".to_string(),
         ));
     }
+    if !(1..=MAX_EXPENSE_QUANTITY).contains(&payload.quantity) {
+        return Err(AppError::BadRequest(format!(
+            "quantity must be between 1 and {MAX_EXPENSE_QUANTITY}"
+        )));
+    }
+    if payload.amount_cents.checked_mul(payload.quantity).is_none() {
+        return Err(AppError::BadRequest(
+            "amount_cents * quantity exceeds maximum allowed value".to_string(),
+        ));
+    }
 
     let incurred_date = normalize_opt(payload.incurred_date.as_deref());
     if let Some(ref d) = incurred_date {
@@ -610,10 +620,10 @@ pub async fn create_expense(
     sqlx::query(
         r#"
         INSERT INTO project_expenses (
-            id, project_id, title, expense_type, amount_cents, vendor, url,
+            id, project_id, title, expense_type, amount_cents, quantity, vendor, url,
             incurred_date, status, notes, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -621,6 +631,7 @@ pub async fn create_expense(
     .bind(title)
     .bind(&payload.expense_type)
     .bind(payload.amount_cents)
+    .bind(payload.quantity)
     .bind(payload.vendor.trim())
     .bind(&url)
     .bind(incurred_date)
@@ -666,6 +677,16 @@ pub async fn update_expense(
             "amount_cents cannot be negative".to_string(),
         ));
     }
+    if !(1..=MAX_EXPENSE_QUANTITY).contains(&payload.quantity) {
+        return Err(AppError::BadRequest(format!(
+            "quantity must be between 1 and {MAX_EXPENSE_QUANTITY}"
+        )));
+    }
+    if payload.amount_cents.checked_mul(payload.quantity).is_none() {
+        return Err(AppError::BadRequest(
+            "amount_cents * quantity exceeds maximum allowed value".to_string(),
+        ));
+    }
 
     let incurred_date = normalize_opt(payload.incurred_date.as_deref());
     if let Some(ref d) = incurred_date {
@@ -683,7 +704,7 @@ pub async fn update_expense(
     sqlx::query(
         r#"
         UPDATE project_expenses
-        SET title = ?, expense_type = ?, amount_cents = ?, vendor = ?, url = ?,
+        SET title = ?, expense_type = ?, amount_cents = ?, quantity = ?, vendor = ?, url = ?,
             incurred_date = ?, status = ?, notes = ?, updated_at = ?
         WHERE id = ?
         "#,
@@ -691,6 +712,7 @@ pub async fn update_expense(
     .bind(title)
     .bind(&payload.expense_type)
     .bind(payload.amount_cents)
+    .bind(payload.quantity)
     .bind(payload.vendor.trim())
     .bind(&url)
     .bind(incurred_date)

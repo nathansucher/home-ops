@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.4] - 2026-12-29
+
+### Added
+
+- Quantity support (`0009_project_expense_quantity.sql`, default `1`, validated `1..=100,000` with overflow checks) for project expense items, treating `amount_cents` as unit price and computing `amount_cents * quantity` across project budget rollups, overview spend analytics, Home Timeline, and backup export/import (with legacy backup compatibility).
+- Quantity input, Unit price field, and `Qty` / `Unit` / `Total` columns in the Project Detail Budget & Expenses view.
+
 ## [2.0.3] - 2026-12-29
 
 ### Added
